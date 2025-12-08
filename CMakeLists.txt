@@ -32,33 +32,64 @@ endif()
 # 核心库模块
 # ============================================================================
 
-# Socket通信库源文件
-set(SOCKET_SOURCES
+# 邮件客户端核心库（包含所有核心功能模块）
+add_library(email_core STATIC
+    # Socket通信模块
     src/core/socket/SocketClient.cpp
+    
+    # Base64编解码工具
+    src/core/utils/Base64.cpp
+    
+    # SMTP协议客户端
+    src/core/protocol/SMTPClient.cpp
 )
 
-# Base64工具库（静态库）
+# 设置核心库的包含目录
+target_include_directories(email_core PUBLIC 
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/src/core
+)
+
+# 链接平台相关库
+target_link_libraries(email_core ${PLATFORM_LIBS})
+
+# ============================================================================
+# 独立模块库（用于单独测试）
+# ============================================================================
+
+# Base64工具库（独立版本，用于Base64单独测试）
 add_library(base64_lib STATIC
     src/core/utils/Base64.cpp
 )
 target_include_directories(base64_lib PUBLIC ${CMAKE_SOURCE_DIR}/src)
 
+# Socket源文件集合（用于Socket单独测试）
+set(SOCKET_SOURCES
+    src/core/socket/SocketClient.cpp
+)
+
 # ============================================================================
 # 测试程序
 # ============================================================================
 
-# Socket测试程序
+# Socket通信测试程序
 add_executable(test_socket 
     test/test_socket.cpp
     ${SOCKET_SOURCES}
 )
 target_link_libraries(test_socket ${PLATFORM_LIBS})
 
-# Base64测试程序
+# Base64编解码测试程序
 add_executable(test_base64 
     test/test_base64.cpp
 )
 target_link_libraries(test_base64 base64_lib)
+
+# SMTP客户端测试程序
+add_executable(test_smtp 
+    test/test_smtp.cpp
+)
+target_link_libraries(test_smtp email_core)
 
 # ============================================================================
 # 构建信息
@@ -66,6 +97,12 @@ target_link_libraries(test_base64 base64_lib)
 
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 message(STATUS "C++ Compiler: ${CMAKE_CXX_COMPILER}")
-message(STATUS "Build targets:")
+message(STATUS "Platform libraries: ${PLATFORM_LIBS}")
+message(STATUS "")
+message(STATUS "Core library:")
+message(STATUS "  - email_core: 邮件客户端核心库（Socket + Base64 + SMTP）")
+message(STATUS "")
+message(STATUS "Test programs:")
 message(STATUS "  - test_socket: Socket通信功能测试")
 message(STATUS "  - test_base64: Base64编解码测试")
+message(STATUS "  - test_smtp:   SMTP邮件发送测试")
