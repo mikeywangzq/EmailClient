@@ -483,6 +483,185 @@ bool POP3Client::sendPASS(const std::string& password) {
     return true;
 }
 
+bool POP3Client::sendSTAT(int& count, size_t& size) {
+    std::cout << "[POP3Client] 发送STAT命令" << std::endl;
+    
+    if (!sendCommand("STAT")) {
+        return false;
+    }
+    
+    std::string response = readResponse();
+    std::cout << "[POP3Client] 服务器响应: " << response << std::endl;
+    
+    if (!isPositiveResponse(response)) {
+        setLastError("STAT命令失败: " + response);
+        return false;
+    }
+    
+    // 解析响应：+OK count size
+    // 例如：+OK 2 320
+    std::istringstream iss(response);
+    std::string ok;
+    iss >> ok >> count >> size;
+    
+    std::cout << "[POP3Client] 邮件数量: " << count 
+              << ", 总大小: " << size << " 字节" << std::endl;
+    
+    return true;
+}
+
+bool POP3Client::sendLIST(std::vector<MailInfo>& mailList) {
+    std::cout << "[POP3Client] 发送LIST命令" << std::endl;
+    
+    if (!sendCommand("LIST")) {
+        return false;
+    }
+    
+    // 读取第一行响应
+    std::string response = readResponse();
+    std::cout << "[POP3Client] 服务器响应: " << response << std::endl;
+    
+    if (!isPositiveResponse(response)) {
+        setLastError("LIST命令失败: " + response);
+        return false;
+    }
+    
+    // 读取多行响应
+    // 格式：
+    // 1 120
+    // 2 200
+    // .
+    std::string listData = readMultilineResponse();
+    
+    // 解析每一行
+    std::istringstream iss(listData);
+    std::string line;
+    mailList.clear();
+    
+    while (std::getline(iss, line)) {
+        // 跳过空行
+        if (line.empty() || line == "\r") {
+            continue;
+        }
+        
+        // 移除末尾的\r
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        
+        // 解析：mailId size
+        int id;
+        size_t mailSize;
+        std::istringstream lineStream(line);
+        if (lineStream >> id >> mailSize) {
+            mailList.push_back(MailInfo(id, mailSize));
+            std::cout << "[POP3Client] 邮件#" << id << ": " 
+                      << mailSize << " 字节" << std::endl;
+        }
+    }
+    
+    std::cout << "[POP3Client] 共列出 " << mailList.size() << " 封邮件" << std::endl;
+    
+    return true;
+}
+
+bool POP3Client::sendRETR(int mailId, std::string& content) {
+    std::cout << "[POP3Client] 发送RETR命令: #" << mailId << std::endl;
+    
+    std::string command = "RETR " + std::to_string(mailId);
+    
+    if (!sendCommand(command)) {
+        return false;
+    }
+    
+    // 读取第一行响应
+    std::string response = readResponse();
+    std::cout << "[POP3Client] 服务器响应: " << response << std::endl;
+    
+    if (!isPositiveResponse(response)) {
+        setLastError("RETR命令失败: " + response);
+        return false;
+    }
+    
+    // 读取邮件内容（多行响应）
+    content = readMultilineResponse();
+    
+    std::cout << "[POP3Client] 邮件接收完成，大小: " 
+              << content.length() << " 字节" << std::endl;
+    
+    return true;
+}
+
+bool POP3Client::sendTOP(int mailId, int lines, std::string& content) {
+    std::cout << "[POP3Client] 发送TOP命令: #" << mailId 
+              << " (前" << lines << "行)" << std::endl;
+    
+    std::string command = "TOP " + std::to_string(mailId) + " " + std::to_string(lines);
+    
+    if (!sendCommand(command)) {
+        return false;
+    }
+    
+    // 读取第一行响应
+    std::string response = readResponse();
+    std::cout << "[POP3Client] 服务器响应: " << response << std::endl;
+    
+    if (!isPositiveResponse(response)) {
+        setLastError("TOP命令失败（服务器可能不支持TOP命令）: " + response);
+        return false;
+    }
+    
+    // 读取邮件头和前N行（多行响应）
+    content = readMultilineResponse();
+    
+    std::cout << "[POP3Client] TOP响应接收完成，大小: " 
+              << content.length() << " 字节" << std::endl;
+    
+    return true;
+}
+
+bool POP3Client::sendDELE(int mailId) {
+    std::cout << "[POP3Client] 发送DELE命令: #" << mailId << std::endl;
+    
+    std::string command = "DELE " + std::to_string(mailId);
+    
+    if (!sendCommand(command)) {
+        return false;
+    }
+    
+    std::string response = readResponse();
+    std::cout << "[POP3Client] 服务器响应: " << response << std::endl;
+    
+    if (!isPositiveResponse(response)) {
+        setLastError("DELE命令失败: " + response);
+        return false;
+    }
+    
+    std::cout << "[POP3Client] 邮件#" << mailId << " 已标记为删除" << std::endl;
+    
+    return true;
+}
+
+bool POP3Client::sendRSET() {
+    std::cout << "[POP3Client] 发送RSET命令" << std::endl;
+    
+    if (!sendCommand("RSET")) {
+        return false;
+    }
+    
+    std::string response = readResponse();
+    std::cout << "[POP3Client] 服务器响应: " << response << std::endl;
+    
+    if (!isPositiveResponse(response)) {
+        setLastError("RSET命令失败: " + response);
+        return false;
+    }
+    
+    std::cout << "[POP3Client] 所有删除标记已取消" << std::endl;
+    
+    return true;
+}
+
 bool POP3Client::sendQUIT() {
     std::cout << "[POP3Client] 发送QUIT命令" << std::endl;
     
@@ -494,6 +673,145 @@ bool POP3Client::sendQUIT() {
     std::cout << "[POP3Client] 服务器响应: " << response << std::endl;
     
     return isPositiveResponse(response);
+}
+
+// ============================================================================
+// 邮件解析辅助方法
+// ============================================================================
+
+void POP3Client::parseMailContent(const std::string& raw, MailContent& mail) {
+    std::cout << "[POP3Client] 解析邮件内容" << std::endl;
+    
+    // 提取邮件头部字段
+    mail.from = extractHeader(raw, "From");
+    mail.to = extractHeader(raw, "To");
+    mail.subject = extractHeader(raw, "Subject");
+    mail.date = extractHeader(raw, "Date");
+    
+    // 解码可能的MIME编码头部
+    if (!mail.subject.empty()) {
+        mail.subject = decodeHeader(mail.subject);
+    }
+    
+    // 分离头部和正文
+    // 邮件头和正文之间有一个空行（\r\n\r\n）
+    size_t bodyStart = raw.find("\r\n\r\n");
+    if (bodyStart != std::string::npos) {
+        mail.content = raw.substr(bodyStart + 4);  // 跳过\r\n\r\n
+    } else {
+        // 如果没找到，尝试\n\n
+        bodyStart = raw.find("\n\n");
+        if (bodyStart != std::string::npos) {
+            mail.content = raw.substr(bodyStart + 2);
+        } else {
+            mail.content = raw;  // 没有明显分隔，全部作为内容
+        }
+    }
+    
+    std::cout << "[POP3Client] 邮件解析完成" << std::endl;
+    std::cout << "[POP3Client]   发件人: " << mail.from << std::endl;
+    std::cout << "[POP3Client]   收件人: " << mail.to << std::endl;
+    std::cout << "[POP3Client]   主题: " << mail.subject << std::endl;
+    std::cout << "[POP3Client]   日期: " << mail.date << std::endl;
+}
+
+std::string POP3Client::extractHeader(const std::string& content, 
+                                      const std::string& headerName) {
+    // 查找头部字段
+    // 格式：HeaderName: value
+    std::string searchStr = headerName + ": ";
+    size_t pos = content.find(searchStr);
+    
+    if (pos == std::string::npos) {
+        // 尝试不区分大小写查找
+        std::string contentLower = content;
+        std::string headerLower = headerName;
+        std::transform(contentLower.begin(), contentLower.end(), 
+                      contentLower.begin(), ::tolower);
+        std::transform(headerLower.begin(), headerLower.end(), 
+                      headerLower.begin(), ::tolower);
+        
+        searchStr = headerLower + ": ";
+        pos = contentLower.find(searchStr);
+        
+        if (pos == std::string::npos) {
+            return "";
+        }
+        
+        // 使用原始content的位置
+        pos = content.find(":", pos);
+        if (pos == std::string::npos) {
+            return "";
+        }
+        pos += 2;  // 跳过": "
+    } else {
+        pos += searchStr.length();
+    }
+    
+    // 找到行尾
+    size_t endPos = content.find("\r\n", pos);
+    if (endPos == std::string::npos) {
+        endPos = content.find("\n", pos);
+        if (endPos == std::string::npos) {
+            endPos = content.length();
+        }
+    }
+    
+    std::string value = content.substr(pos, endPos - pos);
+    
+    // 处理折叠头部（多行头部）
+    // 如果下一行以空格或制表符开头，则是续行
+    size_t nextLinePos = endPos;
+    while (nextLinePos < content.length()) {
+        // 跳过\r\n
+        if (content[nextLinePos] == '\r') nextLinePos++;
+        if (content[nextLinePos] == '\n') nextLinePos++;
+        
+        // 检查是否是续行
+        if (nextLinePos < content.length() && 
+            (content[nextLinePos] == ' ' || content[nextLinePos] == '\t')) {
+            // 这是续行，找到这一行的结尾
+            size_t lineEnd = content.find("\r\n", nextLinePos);
+            if (lineEnd == std::string::npos) {
+                lineEnd = content.find("\n", nextLinePos);
+                if (lineEnd == std::string::npos) {
+                    lineEnd = content.length();
+                }
+            }
+            
+            value += " " + content.substr(nextLinePos + 1, lineEnd - nextLinePos - 1);
+            nextLinePos = lineEnd;
+        } else {
+            break;
+        }
+    }
+    
+    return value;
+}
+
+std::string POP3Client::decodeHeader(const std::string& encoded) {
+    // 简单处理MIME编码的头部
+    // 格式：=?charset?encoding?text?=
+    // 例如：=?UTF-8?B?5rWL6K+V?=
+    
+    // 这里先返回原始字符串，后续可以增强
+    // 完整的MIME解码需要处理Base64和Quoted-Printable编码
+    
+    // 检查是否是MIME编码
+    if (encoded.find("=?") == std::string::npos) {
+        return encoded;  // 不是编码的，直接返回
+    }
+    
+    // 简单处理：移除MIME编码标记
+    // 实际应该根据编码类型进行解码
+    std::string result = encoded;
+    
+    // TODO: 实现完整的MIME解码
+    // 需要识别charset（UTF-8、GB2312等）
+    // 需要识别encoding（B=Base64、Q=Quoted-Printable）
+    // 进行相应的解码
+    
+    return result;
 }
 
 // ============================================================================
