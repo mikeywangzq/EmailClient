@@ -41,7 +41,7 @@ int main(int argc, char* argv[]) {
         #endif
         
         // 创建邮件客户端实例
-        EmailClient client;
+        MailClient client;
         
         // 运行主循环
         client.run();

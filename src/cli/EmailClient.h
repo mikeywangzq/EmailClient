@@ -21,16 +21,8 @@
 #include "core/protocol/POP3Client.h"
 #include "cli/ConfigManager.h"
 
-// 使用 Protocol 命名空间中的类型
-namespace Protocol {
-    class SMTPClient;
-    class POP3Client;
-    struct MailInfo;
-    struct MailContent;
-}
-
 /**
- * @class EmailClient
+ * @class MailClient
  * @brief 邮件客户端主类
  * 
  * 负责整个命令行界面的交互逻辑，整合配置管理、
@@ -38,21 +30,21 @@ namespace Protocol {
  * 
  * 使用示例：
  * @code
- * EmailClient client;
+ * MailClient client;
  * client.run();  // 启动交互界面
  * @endcode
  */
-class EmailClient {
+class MailClient {
 public:
     /**
      * @brief 构造函数
      */
-    EmailClient();
+    MailClient();
     
     /**
      * @brief 析构函数
      */
-    ~EmailClient();
+    ~MailClient();
     
     /**
      * @brief 主运行循环
@@ -389,14 +381,14 @@ private:
      * @param index 邮件序号
      * @param info 邮件信息
      */
-    void displayMailSummary(int index, const Protocol::MailInfo& info);
+    void displayMailSummary(int index, const EmailClient::Core::Protocol::MailInfo& info);
     
     /**
      * @brief 显示完整邮件内容
      * 
      * @param mail 邮件内容
      */
-    void displayMailContent(const Protocol::MailContent& mail);
+    void displayMailContent(const EmailClient::Core::Protocol::MailContent& mail);
     
     /**
      * @brief 显示账户信息卡片
@@ -493,7 +485,7 @@ private:
     bool m_running;                      ///< 运行状态标志
     
     // 邮件列表缓存（避免重复拉取）
-    std::vector<Protocol::MailInfo> m_mailListCache;     ///< 邮件列表缓存
+    std::vector<EmailClient::Core::Protocol::MailInfo> m_mailListCache;     ///< 邮件列表缓存
     bool m_mailListCached;                               ///< 缓存是否有效
 };
 
