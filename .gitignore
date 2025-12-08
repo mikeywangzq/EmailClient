@@ -1,0 +1,52 @@
+# 编译产物
+build/
+bin/
+*.exe
+*.out
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.dylib
+
+# IDE配置
+.vs/
+.vscode/
+.idea/
+*.suo
+*.user
+*.vcxproj.user
+*.sln.docstates
+cmake-build-*/
+
+# Qt相关
+*.pro.user
+*.autosave
+ui_*.h
+moc_*.cpp
+qrc_*.cpp
+
+# 调试文件
+*.pdb
+*.ilk
+
+# 临时文件
+*.log
+*.tmp
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# 数据文件
+data/mail_cache/
+data/*.db
+
+# 配置文件（包含敏感信息）
+config/email_config.json
+config/*.conf
+
+# 保留配置示例
+!config/email_config.example.json
