@@ -269,8 +269,8 @@ bool POP3Client::retrieveMail(int mailId, MailContent& mail) {
     
     // 尝试使用MIME解析器进行高级解析
     std::cout << "[POP3Client] 使用MIME解析器解析邮件" << std::endl;
-    MIMEParser parser;
-    ParsedMail parsedMail;
+    Utils::MIMEParser parser;
+    Utils::ParsedMail parsedMail;
     
     if (parser.parse(rawContent, parsedMail)) {
         std::cout << "[POP3Client] MIME解析成功" << std::endl;
