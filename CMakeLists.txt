@@ -37,13 +37,12 @@ add_library(email_core STATIC
     # Socket通信模块
     src/core/socket/SocketClient.cpp
     
-    # Base64编解码工具
+    # 工具类
     src/core/utils/Base64.cpp
+    src/core/utils/MIMEParser.cpp
     
-    # SMTP协议客户端（邮件发送）
+    # 协议客户端
     src/core/protocol/SMTPClient.cpp
-    
-    # POP3协议客户端（邮件接收）
     src/core/protocol/POP3Client.cpp
 )
 
@@ -100,6 +99,12 @@ add_executable(test_pop3
 )
 target_link_libraries(test_pop3 email_core)
 
+# MIME解析器测试程序
+add_executable(test_mime 
+    test/test_mime.cpp
+)
+target_link_libraries(test_mime email_core)
+
 # ============================================================================
 # 构建信息
 # ============================================================================
@@ -109,10 +114,11 @@ message(STATUS "C++ Compiler: ${CMAKE_CXX_COMPILER}")
 message(STATUS "Platform libraries: ${PLATFORM_LIBS}")
 message(STATUS "")
 message(STATUS "Core library:")
-message(STATUS "  - email_core: 邮件客户端核心库（Socket + Base64 + SMTP + POP3）")
+message(STATUS "  - email_core: 邮件客户端核心库（Socket + Base64 + MIME + SMTP + POP3）")
 message(STATUS "")
 message(STATUS "Test programs:")
 message(STATUS "  - test_socket: Socket通信功能测试")
 message(STATUS "  - test_base64: Base64编解码测试")
 message(STATUS "  - test_smtp:   SMTP邮件发送测试")
 message(STATUS "  - test_pop3:   POP3邮件接收测试")
+message(STATUS "  - test_mime:   MIME邮件解析测试")
