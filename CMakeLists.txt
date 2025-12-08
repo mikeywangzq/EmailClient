@@ -28,8 +28,16 @@ endif()
 # add_subdirectory(src/core)
 # add_subdirectory(src/cli)
 
-# 临时测试程序
-add_executable(test_socket test/test_socket.cpp)
+# Socket核心库源文件
+set(SOCKET_SOURCES
+    src/core/socket/SocketClient.cpp
+)
+
+# 测试程序
+add_executable(test_socket 
+    test/test_socket.cpp
+    ${SOCKET_SOURCES}
+)
 target_link_libraries(test_socket ${PLATFORM_LIBS})
 
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
