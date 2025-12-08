@@ -28,17 +28,44 @@ endif()
 # add_subdirectory(src/core)
 # add_subdirectory(src/cli)
 
-# Socket核心库源文件
+# ============================================================================
+# 核心库模块
+# ============================================================================
+
+# Socket通信库源文件
 set(SOCKET_SOURCES
     src/core/socket/SocketClient.cpp
 )
 
+# Base64工具库（静态库）
+add_library(base64_lib STATIC
+    src/core/utils/Base64.cpp
+)
+target_include_directories(base64_lib PUBLIC ${CMAKE_SOURCE_DIR}/src)
+
+# ============================================================================
 # 测试程序
+# ============================================================================
+
+# Socket测试程序
 add_executable(test_socket 
     test/test_socket.cpp
     ${SOCKET_SOURCES}
 )
 target_link_libraries(test_socket ${PLATFORM_LIBS})
 
+# Base64测试程序
+add_executable(test_base64 
+    test/test_base64.cpp
+)
+target_link_libraries(test_base64 base64_lib)
+
+# ============================================================================
+# 构建信息
+# ============================================================================
+
 message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 message(STATUS "C++ Compiler: ${CMAKE_CXX_COMPILER}")
+message(STATUS "Build targets:")
+message(STATUS "  - test_socket: Socket通信功能测试")
+message(STATUS "  - test_base64: Base64编解码测试")
