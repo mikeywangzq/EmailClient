@@ -463,22 +463,41 @@ std::string POP3Client::readMultilineResponse() {
         
         // 接收数据
         if (!m_socket->receive(chunk, 4096, 10000)) {  // 10秒超时
+            // 如果已经有数据，可能只是没有更多数据了
+            if (!result.empty()) {
+                std::cout << "[POP3Client] 无更多数据，已接收: " << result.length() << " 字节" << std::endl;
+                break;
+            }
             std::cerr << "[POP3Client] 接收多行响应失败" << std::endl;
             break;
         }
         
         result += chunk;
         
-        // 检查是否包含结束标记 \r\n.\r\n
-        if (result.find("\r\n.\r\n") != std::string::npos) {
+        // 检查多种可能的结束标记格式
+        // 标准格式: \r\n.\r\n
+        // 宽松格式: \n.\n 或 \n.\r\n
+        if (result.find("\r\n.\r\n") != std::string::npos ||
+            result.find("\n.\n") != std::string::npos ||
+            result.find("\n.\r\n") != std::string::npos) {
             foundEnd = true;
         }
     }
     
-    // 移除结束标记
+    // 移除结束标记（尝试多种格式）
     size_t endPos = result.find("\r\n.\r\n");
     if (endPos != std::string::npos) {
         result = result.substr(0, endPos);
+    } else {
+        endPos = result.find("\n.\r\n");
+        if (endPos != std::string::npos) {
+            result = result.substr(0, endPos);
+        } else {
+            endPos = result.find("\n.\n");
+            if (endPos != std::string::npos) {
+                result = result.substr(0, endPos);
+            }
+        }
     }
     
     std::cout << "[POP3Client] 多行响应接收完成 (" << result.length() << " 字节)" << std::endl;
@@ -568,21 +587,57 @@ bool POP3Client::sendLIST(std::vector<MailInfo>& mailList) {
         return false;
     }
     
-    // 读取第一行响应
-    std::string response = readResponse();
-    std::cout << "[POP3Client] 服务器响应: " << response << std::endl;
-    
-    if (!isPositiveResponse(response)) {
-        setLastError("LIST命令失败: " + response);
-        return false;
-    }
-    
-    // 读取多行响应
-    // 格式：
+    // LIST命令返回多行响应，格式：
+    // +OK
     // 1 120
     // 2 200
     // .
-    std::string listData = readMultilineResponse();
+    // 
+    // 直接读取完整的多行响应
+    std::string fullResponse;
+    if (!m_socket->receive(fullResponse, 8192, 10000)) {
+        setLastError("读取LIST响应失败");
+        return false;
+    }
+    
+    std::cout << "[POP3Client] 服务器响应: +OK" << std::endl;
+    
+    // 查找第一个换行符，提取第一行进行验证
+    size_t firstNewline = fullResponse.find('\n');
+    if (firstNewline == std::string::npos) {
+        setLastError("LIST响应格式错误");
+        return false;
+    }
+    
+    std::string firstLine = fullResponse.substr(0, firstNewline);
+    // 移除可能的\r
+    if (!firstLine.empty() && firstLine.back() == '\r') {
+        firstLine.pop_back();
+    }
+    
+    if (!isPositiveResponse(firstLine)) {
+        setLastError("LIST命令失败: " + firstLine);
+        return false;
+    }
+    
+    // 提取邮件列表数据（跳过第一行"+OK"）
+    std::string listData = fullResponse.substr(firstNewline + 1);
+    
+    // 移除结束标记
+    size_t endPos = listData.find("\r\n.\r\n");
+    if (endPos != std::string::npos) {
+        listData = listData.substr(0, endPos);
+    } else {
+        endPos = listData.find("\n.\n");
+        if (endPos != std::string::npos) {
+            listData = listData.substr(0, endPos);
+        } else {
+            endPos = listData.find("\n.\r\n");
+            if (endPos != std::string::npos) {
+                listData = listData.substr(0, endPos);
+            }
+        }
+    }
     
     // 解析每一行
     std::istringstream iss(listData);
