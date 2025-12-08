@@ -558,3 +558,229 @@ std::string SSLSocket::getLastError() const {
     return m_lastError;
 }
 
+// ============================================================================
+// 数据传输
+// ============================================================================
+
+/**
+ * @brief 发送数据
+ * 
+ * @param data 要发送的数据
+ * @return true 发送成功
+ * @return false 发送失败
+ * 
+ * 根据是否启用SSL选择不同的发送方式：
+ *  - SSL启用：使用SSL_write()
+ *  - SSL未启用：使用普通send()
+ */
+bool SSLSocket::send(const std::string& data) {
+    if (!m_connected) {
+        setError("未连接到服务器");
+        return false;
+    }
+    
+    if (data.empty()) {
+        return true;  // 空数据，直接返回成功
+    }
+    
+    std::cout << "[SSLSocket] 发送数据 (" << data.length() << " 字节)" << std::endl;
+    
+    if (m_sslEnabled) {
+        // SSL加密发送
+        int sent = SSL_write(m_ssl, data.c_str(), static_cast<int>(data.length()));
+        
+        if (sent <= 0) {
+            int sslError = SSL_get_error(m_ssl, sent);
+            std::stringstream ss;
+            
+            switch (sslError) {
+                case SSL_ERROR_WANT_WRITE:
+                    ss << "SSL发送需要重试（WANT_WRITE）";
+                    break;
+                case SSL_ERROR_WANT_READ:
+                    ss << "SSL发送需要读取（WANT_READ）";
+                    break;
+                case SSL_ERROR_SYSCALL:
+                    ss << "SSL发送系统调用错误: " << getSocketError();
+                    break;
+                case SSL_ERROR_SSL:
+                    ss << "SSL发送协议错误: " << getSSLError();
+                    break;
+                case SSL_ERROR_ZERO_RETURN:
+                    ss << "SSL连接已关闭";
+                    m_connected = false;
+                    break;
+                default:
+                    ss << "SSL发送失败，错误码: " << sslError;
+                    break;
+            }
+            
+            setError(ss.str());
+            return false;
+        }
+        
+        if (sent != static_cast<int>(data.length())) {
+            std::cerr << "[SSLSocket] 警告: 只发送了 " << sent << "/" << data.length() << " 字节" << std::endl;
+        }
+        
+        std::cout << "[SSLSocket] SSL发送成功 (" << sent << " 字节)" << std::endl;
+        return true;
+        
+    } else {
+        // 明文发送
+        int sent = ::send(m_socket, data.c_str(), static_cast<int>(data.length()), 0);
+        
+        if (sent <= 0) {
+            setError("发送失败: " + getSocketError());
+            return false;
+        }
+        
+        if (sent != static_cast<int>(data.length())) {
+            std::cerr << "[SSLSocket] 警告: 只发送了 " << sent << "/" << data.length() << " 字节" << std::endl;
+        }
+        
+        std::cout << "[SSLSocket] 明文发送成功 (" << sent << " 字节)" << std::endl;
+        return true;
+    }
+}
+
+/**
+ * @brief 接收数据
+ * 
+ * @param buffer 接收缓冲区
+ * @param bufferSize 缓冲区大小
+ * @return int 实际接收的字节数，-1表示错误，0表示连接关闭
+ * 
+ * 根据是否启用SSL选择不同的接收方式：
+ *  - SSL启用：使用SSL_read()
+ *  - SSL未启用：使用普通recv()
+ */
+int SSLSocket::receive(char* buffer, int bufferSize) {
+    if (!m_connected) {
+        setError("未连接到服务器");
+        return -1;
+    }
+    
+    if (!buffer || bufferSize <= 0) {
+        setError("无效的缓冲区参数");
+        return -1;
+    }
+    
+    if (m_sslEnabled) {
+        // SSL加密接收
+        int received = SSL_read(m_ssl, buffer, bufferSize);
+        
+        if (received < 0) {
+            int sslError = SSL_get_error(m_ssl, received);
+            
+            // WANT_READ 和 WANT_WRITE 不是真正的错误，只是表示需要重试
+            if (sslError == SSL_ERROR_WANT_READ || sslError == SSL_ERROR_WANT_WRITE) {
+                return 0;  // 暂时没有数据
+            }
+            
+            std::stringstream ss;
+            
+            switch (sslError) {
+                case SSL_ERROR_SYSCALL:
+                    ss << "SSL接收系统调用错误: " << getSocketError();
+                    break;
+                case SSL_ERROR_SSL:
+                    ss << "SSL接收协议错误: " << getSSLError();
+                    break;
+                case SSL_ERROR_ZERO_RETURN:
+                    ss << "SSL连接已关闭";
+                    m_connected = false;
+                    return 0;  // 连接正常关闭
+                default:
+                    ss << "SSL接收失败，错误码: " << sslError;
+                    break;
+            }
+            
+            setError(ss.str());
+            return -1;
+        }
+        
+        if (received == 0) {
+            std::cout << "[SSLSocket] SSL连接已关闭" << std::endl;
+            m_connected = false;
+        } else {
+            std::cout << "[SSLSocket] SSL接收 " << received << " 字节" << std::endl;
+        }
+        
+        return received;
+        
+    } else {
+        // 明文接收
+        int received = ::recv(m_socket, buffer, bufferSize, 0);
+        
+        if (received < 0) {
+            setError("接收失败: " + getSocketError());
+            return -1;
+        }
+        
+        if (received == 0) {
+            std::cout << "[SSLSocket] 连接已关闭" << std::endl;
+            m_connected = false;
+        } else {
+            std::cout << "[SSLSocket] 明文接收 " << received << " 字节" << std::endl;
+        }
+        
+        return received;
+    }
+}
+
+/**
+ * @brief 带超时的接收数据
+ * 
+ * @param buffer 接收缓冲区
+ * @param bufferSize 缓冲区大小
+ * @param timeoutSeconds 超时时间（秒）
+ * @return int 实际接收的字节数，-1表示错误或超时
+ */
+int SSLSocket::receiveWithTimeout(char* buffer, int bufferSize, int timeoutSeconds) {
+    if (!m_connected) {
+        setError("未连接到服务器");
+        return -1;
+    }
+    
+    if (!buffer || bufferSize <= 0) {
+        setError("无效的缓冲区参数");
+        return -1;
+    }
+    
+    std::cout << "[SSLSocket] 接收数据（超时: " << timeoutSeconds << "秒）" << std::endl;
+    
+    // 设置socket超时
+    struct timeval timeout;
+    timeout.tv_sec = timeoutSeconds;
+    timeout.tv_usec = 0;
+    
+    if (setsockopt(m_socket, SOL_SOCKET, SO_RCVTIMEO, 
+                   (char*)&timeout, sizeof(timeout)) < 0) {
+        std::cerr << "[SSLSocket] 警告: 无法设置接收超时" << std::endl;
+    }
+    
+    // 接收数据
+    int received = receive(buffer, bufferSize);
+    
+    // 恢复为阻塞模式（取消超时）
+    timeout.tv_sec = 0;
+    timeout.tv_usec = 0;
+    setsockopt(m_socket, SOL_SOCKET, SO_RCVTIMEO, 
+               (char*)&timeout, sizeof(timeout));
+    
+    if (received < 0) {
+        // 检查是否是超时
+#ifdef _WIN32
+        if (WSAGetLastError() == WSAETIMEDOUT) {
+#else
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+#endif
+            setError("接收超时");
+            std::cout << "[SSLSocket] 接收超时" << std::endl;
+        }
+    }
+    
+    return received;
+}
+
