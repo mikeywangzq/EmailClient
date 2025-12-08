@@ -14,6 +14,9 @@
 #include <string>
 #include <cstdint>
 
+// 前向声明SSLSocket类（避免循环依赖）
+class SSLSocket;
+
 // 平台相关的头文件和类型定义
 #ifdef _WIN32
     // Windows平台
@@ -94,12 +97,24 @@ public:
      * 
      * @param host 服务器地址（可以是IP地址或域名）
      * @param port 服务器端口号
+     * @param useSSL 是否使用SSL/TLS加密连接（默认false，保持向后兼容）
      * @return true 连接成功
      * @return false 连接失败，可通过getLastError()获取错误信息
      * 
      * @note 如果已经存在连接，会先关闭旧连接再建立新连接
+     * @note useSSL=true时会使用SSL直接连接，useSSL=false时使用明文连接
      */
-    bool connect(const std::string& host, uint16_t port);
+    bool connect(const std::string& host, uint16_t port, bool useSSL = false);
+    
+    /**
+     * @brief 将当前连接升级为SSL连接（STARTTLS）
+     * 
+     * @return true 升级成功
+     * @return false 升级失败或当前已是SSL连接
+     * 
+     * @note 仅用于STARTTLS场景：先明文连接，发送STARTTLS命令后升级为SSL
+     */
+    bool upgradeToSSL();
     
     /**
      * @brief 发送数据到服务器
@@ -181,6 +196,33 @@ public:
      * @return false 设置失败
      */
     bool setSocketOptions(bool keepAlive = true, bool noDelay = true);
+    
+    /**
+     * @brief 设置SSL证书验证选项
+     * 
+     * @param verify true=验证服务器证书，false=不验证（默认）
+     * 
+     * @note 必须在connect()之前调用
+     * @note 测试环境可以禁用验证，生产环境建议启用
+     */
+    void setSSLVerifyPeer(bool verify);
+    
+    /**
+     * @brief 设置SSL CA证书文件路径
+     * 
+     * @param certFile CA证书文件路径
+     * 
+     * @note 必须在connect()之前调用
+     */
+    void setSSLCertificateFile(const std::string& certFile);
+    
+    /**
+     * @brief 检查当前是否使用SSL连接
+     * 
+     * @return true 正在使用SSL
+     * @return false 未使用SSL（明文连接）
+     */
+    bool isSSLEnabled() const;
 
 private:
     /**
@@ -238,6 +280,12 @@ private:
     struct sockaddr_in m_serverAddr;    ///< 服务器地址信息
     std::string m_host;                 ///< 连接的主机名/IP
     uint16_t m_port;                    ///< 连接的端口号
+    
+    // SSL支持
+    SSLSocket* m_sslSocket;             ///< SSL Socket对象指针（仅在使用SSL时创建）
+    bool m_useSSL;                      ///< 是否使用SSL连接
+    bool m_sslVerifyPeer;               ///< 是否验证SSL证书
+    std::string m_sslCertFile;          ///< SSL CA证书文件路径
     
 #ifdef _WIN32
     bool m_wsaInitialized;              ///< WSA初始化状态标志（仅Windows）

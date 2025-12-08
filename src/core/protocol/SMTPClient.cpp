@@ -76,8 +76,21 @@ bool SMTPClient::connect(const std::string& server, int port) {
     m_server = server;
     m_port = port;
     
+    // 判断SSL模式
+    bool useSSL = (port == 465);          // 465端口：直接SSL连接
+    bool useSTARTTLS = (port == 587);     // 587端口：STARTTLS升级
+    
+    if (useSSL) {
+        std::cout << "[SMTPClient] 使用直接SSL连接模式（端口465）" << std::endl;
+        m_socket->setSSLVerifyPeer(false);  // 默认不验证证书（可配置）
+    } else if (useSTARTTLS) {
+        std::cout << "[SMTPClient] 使用STARTTLS升级模式（端口587）" << std::endl;
+    } else {
+        std::cout << "[SMTPClient] 使用明文连接模式（端口" << port << "）" << std::endl;
+    }
+    
     // 使用Socket连接服务器
-    if (!m_socket->connect(server, port)) {
+    if (!m_socket->connect(server, port, useSSL)) {
         setLastError("Socket连接失败: " + m_socket->getLastError());
         std::cerr << "[SMTPClient] " << m_lastError << std::endl;
         return false;
@@ -110,6 +123,40 @@ bool SMTPClient::connect(const std::string& server, int port) {
         std::cerr << "[SMTPClient] EHLO握手失败" << std::endl;
         m_socket->close();
         return false;
+    }
+    
+    // 如果是587端口，执行STARTTLS升级
+    if (useSTARTTLS) {
+        std::cout << "[SMTPClient] 开始STARTTLS升级..." << std::endl;
+        
+        // 发送STARTTLS命令
+        if (!sendCommand("STARTTLS", 220)) {
+            setLastError("STARTTLS命令失败");
+            std::cerr << "[SMTPClient] " << m_lastError << std::endl;
+            m_socket->close();
+            return false;
+        }
+        
+        std::cout << "[SMTPClient] 服务器准备就绪，升级到SSL..." << std::endl;
+        
+        // 升级为SSL连接
+        m_socket->setSSLVerifyPeer(false);  // 默认不验证证书（可配置）
+        if (!m_socket->upgradeToSSL()) {
+            setLastError("SSL升级失败: " + m_socket->getLastError());
+            std::cerr << "[SMTPClient] " << m_lastError << std::endl;
+            m_socket->close();
+            return false;
+        }
+        
+        std::cout << "[SMTPClient] SSL升级成功" << std::endl;
+        
+        // SSL升级后需要重新发送EHLO
+        std::cout << "[SMTPClient] SSL连接后重新发送EHLO..." << std::endl;
+        if (!sendEHLO()) {
+            std::cerr << "[SMTPClient] SSL连接后EHLO握手失败" << std::endl;
+            m_socket->close();
+            return false;
+        }
     }
     
     std::cout << "[SMTPClient] 连接建立成功" << std::endl;

@@ -75,8 +75,18 @@ bool POP3Client::connect(const std::string& server, int port) {
     m_server = server;
     m_port = port;
     
+    // 判断SSL模式
+    bool useSSL = (port == 995);  // 995端口：直接SSL连接（POP3S）
+    
+    if (useSSL) {
+        std::cout << "[POP3Client] 使用SSL连接模式（端口995）" << std::endl;
+        m_socket->setSSLVerifyPeer(false);  // 默认不验证证书（可配置）
+    } else {
+        std::cout << "[POP3Client] 使用明文连接模式（端口" << port << "）" << std::endl;
+    }
+    
     // 步骤1: 使用Socket连接服务器
-    if (!m_socket->connect(server, port)) {
+    if (!m_socket->connect(server, port, useSSL)) {
         setLastError("无法连接到服务器: " + server + " - " + m_socket->getLastError());
         std::cerr << "[POP3Client] " << m_lastError << std::endl;
         return false;
