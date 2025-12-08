@@ -447,23 +447,25 @@ bool SocketClient::receive(char* buffer, size_t maxLength,
 }
 
 void SocketClient::close() {
-    // 如果是SSL连接，先关闭SSL Socket
+    // 如果是SSL连接，关闭SSL Socket（SSLSocket会处理底层socket）
     if (m_useSSL && m_sslSocket) {
         std::cout << "[SocketClient] 关闭SSL连接" << std::endl;
         m_sslSocket->close();
-    }
-    
-    // 关闭普通Socket
-    if (m_socket != INVALID_SOCKET_HANDLE) {
-        std::cout << "[SocketClient] 关闭Socket连接" << std::endl;
-        
-#ifdef _WIN32
-        ::closesocket(m_socket);
-#else
-        ::close(m_socket);
-#endif
-        
+        // SSL Socket已经关闭了底层socket，标记为无效
         m_socket = INVALID_SOCKET_HANDLE;
+    } else {
+        // 关闭普通明文Socket
+        if (m_socket != INVALID_SOCKET_HANDLE) {
+            std::cout << "[SocketClient] 关闭Socket连接" << std::endl;
+            
+#ifdef _WIN32
+            ::closesocket(m_socket);
+#else
+            ::close(m_socket);
+#endif
+            
+            m_socket = INVALID_SOCKET_HANDLE;
+        }
     }
     
     m_connected = false;
@@ -706,6 +708,12 @@ bool SocketClient::upgradeToSSL() {
         return true;
     }
     
+    if (m_socket == INVALID_SOCKET_HANDLE) {
+        setLastError("Socket句柄无效");
+        std::cerr << "[SocketClient] " << m_lastError << std::endl;
+        return false;
+    }
+    
     // 创建SSLSocket对象（如果还没有）
     if (!m_sslSocket) {
         m_sslSocket = new SSLSocket();
@@ -717,13 +725,24 @@ bool SocketClient::upgradeToSSL() {
         m_sslSocket->setCertificateFile(m_sslCertFile);
     }
     
-    // 注意：STARTTLS升级比较复杂，需要将现有socket转移给SSLSocket
-    // 这里简化处理：先明文连接，然后调用upgradeToSSL
-    std::cout << "[SocketClient] 警告：当前实现不支持STARTTLS升级已有连接" << std::endl;
-    std::cout << "[SocketClient] 建议：发送STARTTLS命令后，关闭并重新以SSL模式连接" << std::endl;
+    // 将现有socket转移给SSLSocket并升级为SSL
+    std::cout << "[SocketClient] 将socket转移给SSLSocket进行升级" << std::endl;
     
-    setLastError("STARTTLS升级功能尚未完全实现");
-    return false;
+    // 将socket句柄转移给SSLSocket
+    if (!m_sslSocket->attachAndUpgradeSocket(m_socket, m_host)) {
+        m_lastError = m_sslSocket->getLastError();
+        std::cerr << "[SocketClient] SSL升级失败: " << m_lastError << std::endl;
+        return false;
+    }
+    
+    // 升级成功，标记为SSL模式
+    m_useSSL = true;
+    
+    // 注意：socket句柄已经转移给SSLSocket，这里不再直接使用m_socket
+    // 但为了兼容性，保留句柄值（由SSLSocket管理）
+    
+    std::cout << "[SocketClient] STARTTLS升级成功！" << std::endl;
+    return true;
 }
 
 void SocketClient::setSSLVerifyPeer(bool verify) {
