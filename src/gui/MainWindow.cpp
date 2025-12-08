@@ -629,22 +629,260 @@ QString MainWindow::mailToHtml(const EmailClient::Core::Protocol::MailContent& m
 }
 
 // ============================================================================
-// 邮件操作方法（占位实现，完整功能待后续实现）
+// 邮件操作方法
 // ============================================================================
 
 bool MainWindow::loadMailList() {
-    qDebug() << "[MainWindow] loadMailList() - 待实现";
-    updateStatusBar("加载邮件列表功能待实现");
-    return false;
+    if (!checkAccount()) {
+        updateStatusBar("未配置账户");
+        return false;
+    }
+    
+    qDebug() << "[MainWindow] 开始加载邮件列表";
+    showProgressBar("正在连接服务器...");
+    
+    // 清空当前列表
+    clearMailList();
+    
+    // 创建POP3客户端
+    EmailClient::Core::Protocol::POP3Client pop3;
+    
+    // 连接服务器
+    if (!pop3.connect(m_currentAccount->pop3Server, m_currentAccount->pop3Port)) {
+        hideProgressBar();
+        QString error = QString::fromStdString(pop3.getLastError());
+        QMessageBox::critical(this, "连接失败", 
+            "无法连接到POP3服务器:\n" + error);
+        qDebug() << "[MainWindow] 连接失败:" << error;
+        return false;
+    }
+    
+    // 登录认证
+    updateStatusBar("正在认证...");
+    if (!pop3.login(m_currentAccount->email, m_currentAccount->password)) {
+        hideProgressBar();
+        QString error = QString::fromStdString(pop3.getLastError());
+        QMessageBox::critical(this, "认证失败", 
+            "邮箱认证失败:\n" + error);
+        qDebug() << "[MainWindow] 认证失败:" << error;
+        pop3.disconnect();
+        return false;
+    }
+    
+    // 获取邮件统计信息
+    updateStatusBar("正在获取邮件列表...");
+    int mailCount = 0;
+    size_t totalSize = 0;
+    
+    if (!pop3.getMailCount(mailCount, totalSize)) {
+        hideProgressBar();
+        QMessageBox::critical(this, "错误", 
+            "无法获取邮件统计信息:\n" + 
+            QString::fromStdString(pop3.getLastError()));
+        pop3.disconnect();
+        return false;
+    }
+    
+    qDebug() << "[MainWindow] 邮箱中共有" << mailCount << "封邮件";
+    
+    if (mailCount == 0) {
+        hideProgressBar();
+        updateStatusBar("邮箱为空");
+        pop3.disconnect();
+        
+        // 显示友好提示
+        m_mailViewWidget->setHtml(
+            "<html><body style='padding:20px;'>"
+            "<h2 style='color:#999;'>📭 邮箱为空</h2>"
+            "<p>当前邮箱中没有邮件。</p>"
+            "</body></html>");
+        
+        return true;
+    }
+    
+    // 获取邮件列表
+    std::vector<EmailClient::Core::Protocol::MailInfo> mailInfos;
+    if (!pop3.listMails(mailInfos)) {
+        hideProgressBar();
+        QMessageBox::critical(this, "错误", 
+            "无法获取邮件列表:\n" + 
+            QString::fromStdString(pop3.getLastError()));
+        pop3.disconnect();
+        return false;
+    }
+    
+    // 设置进度条范围
+    m_progressBar->setRange(0, mailCount);
+    m_progressBar->setValue(0);
+    
+    // 遍历获取每封邮件的基本信息
+    int successCount = 0;
+    for (size_t i = 0; i < mailInfos.size() && i < static_cast<size_t>(mailCount); ++i) {
+        m_progressBar->setValue(i + 1);
+        updateStatusBar(QString("正在加载 %1/%2...").arg(i + 1).arg(mailCount));
+        
+        // 获取邮件内容
+        EmailClient::Core::Protocol::MailContent mail;
+        if (pop3.retrieveMail(mailInfos[i].id, mail)) {
+            // 添加到内部列表
+            MailItem item;
+            item.id = mail.id;
+            item.from = QString::fromStdString(mail.from);
+            item.subject = QString::fromStdString(mail.subject);
+            item.date = QString::fromStdString(mail.date);
+            item.size = mailInfos[i].size;
+            
+            m_mails.append(item);
+            
+            // 添加到树形控件
+            QTreeWidgetItem *treeItem = new QTreeWidgetItem(m_mailListWidget);
+            treeItem->setText(0, truncateString(item.from, 30));
+            treeItem->setText(1, truncateString(item.subject.isEmpty() ? "(无主题)" : item.subject, 50));
+            treeItem->setText(2, formatDate(item.date));
+            treeItem->setText(3, formatFileSize(item.size));
+            treeItem->setData(0, Qt::UserRole, item.id);
+            
+            // 设置工具提示
+            treeItem->setToolTip(0, item.from);
+            treeItem->setToolTip(1, item.subject);
+            
+            successCount++;
+        } else {
+            qDebug() << "[MainWindow] 获取邮件" << mailInfos[i].id << "失败";
+        }
+        
+        // 保持界面响应
+        QApplication::processEvents();
+    }
+    
+    // 断开连接
+    pop3.disconnect();
+    
+    // 更新UI
+    hideProgressBar();
+    updateStatusBar(QString("共 %1 封邮件").arg(successCount));
+    updateWindowTitle();
+    
+    qDebug() << "[MainWindow] 邮件列表加载完成，成功加载" << successCount << "封";
+    
+    return true;
 }
 
 void MainWindow::displayMail(int mailId) {
-    qDebug() << "[MainWindow] displayMail(" << mailId << ") - 待实现";
+    if (!checkAccount()) {
+        return;
+    }
+    
+    qDebug() << "[MainWindow] 显示邮件 ID:" << mailId;
+    showProgressBar("正在加载邮件内容...");
+    
+    // 创建POP3客户端
+    EmailClient::Core::Protocol::POP3Client pop3;
+    
+    // 连接服务器
+    if (!pop3.connect(m_currentAccount->pop3Server, m_currentAccount->pop3Port)) {
+        hideProgressBar();
+        QString error = QString::fromStdString(pop3.getLastError());
+        QMessageBox::critical(this, "连接失败", "无法连接到服务器:\n" + error);
+        return;
+    }
+    
+    // 认证
+    if (!pop3.login(m_currentAccount->email, m_currentAccount->password)) {
+        hideProgressBar();
+        QString error = QString::fromStdString(pop3.getLastError());
+        QMessageBox::critical(this, "认证失败", "邮箱认证失败:\n" + error);
+        pop3.disconnect();
+        return;
+    }
+    
+    // 获取邮件内容
+    EmailClient::Core::Protocol::MailContent mail;
+    if (!pop3.retrieveMail(mailId, mail)) {
+        hideProgressBar();
+        QString error = QString::fromStdString(pop3.getLastError());
+        QMessageBox::critical(this, "加载失败", "无法获取邮件内容:\n" + error);
+        pop3.disconnect();
+        return;
+    }
+    
+    pop3.disconnect();
+    
+    // 使用 mailToHtml 格式化显示
+    QString html = mailToHtml(mail);
+    m_mailViewWidget->setHtml(html);
+    
+    hideProgressBar();
+    updateStatusBar("邮件已加载");
+    
+    qDebug() << "[MainWindow] 邮件内容加载完成";
 }
 
 bool MainWindow::deleteMail(int mailId) {
-    qDebug() << "[MainWindow] deleteMail(" << mailId << ") - 待实现";
-    return false;
+    if (!checkAccount()) {
+        return false;
+    }
+    
+    // 确认删除
+    QMessageBox::StandardButton reply = QMessageBox::question(
+        this, 
+        "确认删除", 
+        "确定要从服务器永久删除这封邮件吗？\n\n此操作无法撤销！",
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No  // 默认为No，更安全
+    );
+    
+    if (reply != QMessageBox::Yes) {
+        qDebug() << "[MainWindow] 用户取消删除";
+        return false;
+    }
+    
+    qDebug() << "[MainWindow] 删除邮件 ID:" << mailId;
+    showProgressBar("正在删除邮件...");
+    
+    // 创建POP3客户端
+    EmailClient::Core::Protocol::POP3Client pop3;
+    
+    // 连接服务器
+    if (!pop3.connect(m_currentAccount->pop3Server, m_currentAccount->pop3Port)) {
+        hideProgressBar();
+        QString error = QString::fromStdString(pop3.getLastError());
+        QMessageBox::critical(this, "连接失败", "无法连接到服务器:\n" + error);
+        return false;
+    }
+    
+    // 认证
+    if (!pop3.login(m_currentAccount->email, m_currentAccount->password)) {
+        hideProgressBar();
+        QString error = QString::fromStdString(pop3.getLastError());
+        QMessageBox::critical(this, "认证失败", "邮箱认证失败:\n" + error);
+        pop3.disconnect();
+        return false;
+    }
+    
+    // 删除邮件
+    if (!pop3.deleteMail(mailId)) {
+        hideProgressBar();
+        QString error = QString::fromStdString(pop3.getLastError());
+        QMessageBox::critical(this, "删除失败", "无法删除邮件:\n" + error);
+        pop3.disconnect();
+        return false;
+    }
+    
+    pop3.disconnect();
+    
+    hideProgressBar();
+    updateStatusBar("邮件已删除");
+    
+    qDebug() << "[MainWindow] 邮件删除成功";
+    
+    // 显示成功消息
+    QMessageBox::information(this, "删除成功", "邮件已从服务器删除");
+    
+    // 刷新邮件列表
+    loadMailList();
+    
+    return true;
 }
 
 void MainWindow::clearMailList() {
@@ -654,32 +892,77 @@ void MainWindow::clearMailList() {
 }
 
 // ============================================================================
-// 槽函数（占位实现，完整功能待后续实现）
+// 槽函数
 // ============================================================================
 
 void MainWindow::onNewMail() {
-    qDebug() << "[MainWindow] onNewMail() - 待实现";
-    QMessageBox::information(this, "提示", "写邮件功能正在开发中...");
+    qDebug() << "[MainWindow] onNewMail()";
+    
+    if (!checkAccount()) {
+        return;
+    }
+    
+    // TODO: 实现写邮件对话框
+    QMessageBox::information(this, "提示", 
+        "写邮件功能正在开发中...\n\n"
+        "将在下一个版本中实现 ComposeDialog 对话框。");
 }
 
 void MainWindow::onRefresh() {
-    qDebug() << "[MainWindow] onRefresh()";
+    qDebug() << "[MainWindow] onRefresh() - 手动刷新";
+    
+    if (!checkAccount()) {
+        QMessageBox::warning(this, "提示", "请先配置邮箱账户");
+        return;
+    }
+    
     loadMailList();
 }
 
 void MainWindow::onDeleteMail() {
-    qDebug() << "[MainWindow] onDeleteMail() - 待实现";
-    QMessageBox::information(this, "提示", "删除邮件功能正在开发中...");
+    qDebug() << "[MainWindow] onDeleteMail()";
+    
+    // 获取当前选中的邮件
+    QTreeWidgetItem *item = m_mailListWidget->currentItem();
+    
+    if (!item) {
+        QMessageBox::information(this, "提示", "请先选择要删除的邮件");
+        return;
+    }
+    
+    // 获取邮件ID
+    int mailId = item->data(0, Qt::UserRole).toInt();
+    QString subject = item->text(1);
+    
+    qDebug() << "[MainWindow] 准备删除邮件:" << mailId << subject;
+    
+    // 执行删除
+    deleteMail(mailId);
 }
 
 void MainWindow::onAccountSettings() {
-    qDebug() << "[MainWindow] onAccountSettings() - 待实现";
-    QMessageBox::information(this, "提示", "账户管理功能正在开发中...");
+    qDebug() << "[MainWindow] onAccountSettings()";
+    
+    // TODO: 实现账户管理对话框
+    QMessageBox::information(this, "提示", 
+        "账户管理功能正在开发中...\n\n"
+        "将在下一个版本中实现 AccountDialog 对话框。\n\n"
+        "当前账户: " + QString::fromStdString(
+            m_currentAccount ? m_currentAccount->email : "未配置"));
 }
 
 void MainWindow::onSettings() {
-    qDebug() << "[MainWindow] onSettings() - 待实现";
-    QMessageBox::information(this, "提示", "设置功能正在开发中...");
+    qDebug() << "[MainWindow] onSettings()";
+    
+    // TODO: 实现设置对话框
+    QMessageBox::information(this, "提示", 
+        "设置功能正在开发中...\n\n"
+        "将在下一个版本中实现 SettingsDialog 对话框。\n\n"
+        "可配置项:\n"
+        "- 自动刷新间隔\n"
+        "- 邮件显示选项\n"
+        "- 代理设置\n"
+        "- 其他选项");
 }
 
 void MainWindow::onAbout() {
@@ -720,13 +1003,15 @@ void MainWindow::onMailItemClicked(QTreeWidgetItem *item, int column) {
     Q_UNUSED(column);
     
     if (!item) {
+        m_deleteAction->setEnabled(false);
         return;
     }
     
     // 获取邮件ID（存储在第一列的隐藏数据中）
     int mailId = item->data(0, Qt::UserRole).toInt();
+    QString subject = item->text(1);
     
-    qDebug() << "[MainWindow] 邮件被点击, ID:" << mailId;
+    qDebug() << "[MainWindow] 邮件被点击, ID:" << mailId << "主题:" << subject;
     
     // 启用删除按钮
     m_deleteAction->setEnabled(true);
@@ -743,12 +1028,13 @@ void MainWindow::onMailItemDoubleClicked(QTreeWidgetItem *item, int column) {
     }
     
     int mailId = item->data(0, Qt::UserRole).toInt();
+    QString subject = item->text(1);
     
-    qDebug() << "[MainWindow] 邮件被双击, ID:" << mailId;
+    qDebug() << "[MainWindow] 邮件被双击, ID:" << mailId << "主题:" << subject;
     
-    // 双击可以打开独立窗口查看（待实现）
-    QMessageBox::information(this, "提示", 
-        QString("邮件 #%1 详情窗口功能待实现").arg(mailId));
+    // 双击时可以打开独立窗口查看（可选功能）
+    // 目前只在右侧面板显示
+    displayMail(mailId);
 }
 
 void MainWindow::onSendMail() {
@@ -761,10 +1047,22 @@ void MainWindow::onReceiveMail() {
 
 void MainWindow::onAutoRefresh() {
     if (!m_autoRefreshEnabled || !checkAccount()) {
+        qDebug() << "[MainWindow] 自动刷新跳过（未启用或未配置账户）";
         return;
     }
     
     qDebug() << "[MainWindow] 自动刷新触发";
-    loadMailList();
+    
+    // 后台静默刷新（不显示进度条，避免打扰用户）
+    // 可以考虑在状态栏显示一个小图标
+    updateStatusBar("后台刷新中...");
+    
+    bool success = loadMailList();
+    
+    if (success) {
+        qDebug() << "[MainWindow] 自动刷新完成";
+    } else {
+        qDebug() << "[MainWindow] 自动刷新失败";
+    }
 }
 
