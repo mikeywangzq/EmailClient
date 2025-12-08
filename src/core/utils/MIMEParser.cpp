@@ -429,6 +429,359 @@ std::string MIMEParser::toLowerCase(const std::string& str) const {
     return result;
 }
 
+// ============================================================================
+// MIME部分解析
+// ============================================================================
+
+bool MIMEParser::parseMIMEPart(const std::string& content, MIMEPart& part) {
+    std::cout << "[MIMEParser] 解析MIME部分 (" << content.length() << " 字节)" << std::endl;
+    
+    // 分离头部和正文
+    std::string header, body;
+    if (splitHeaderAndBody(content, header, body)) {
+        // 解析头部
+        part.headers = parseHeaders(header);
+        part.content = body;
+    } else {
+        // 没有头部，整个内容作为正文
+        part.content = content;
+    }
+    
+    // 提取Content-Type信息
+    std::string contentType = getHeader(part.headers, "Content-Type");
+    if (!contentType.empty()) {
+        std::string type;
+        std::map<std::string, std::string> params;
+        parseContentType(contentType, type, params);
+        
+        part.contentType = type;
+        part.charset = params["charset"];
+        part.boundary = params["boundary"];
+        if (params.find("name") != params.end()) {
+            part.filename = params["name"];
+        }
+    }
+    
+    // 提取Content-Transfer-Encoding
+    part.transferEncoding = getHeader(part.headers, "Content-Transfer-Encoding");
+    if (part.transferEncoding.empty()) {
+        part.transferEncoding = "7bit";  // 默认值
+    }
+    
+    // 提取Content-Disposition
+    part.contentDisposition = getHeader(part.headers, "Content-Disposition");
+    if (!part.contentDisposition.empty()) {
+        // 尝试从Content-Disposition中提取文件名
+        std::string filename = extractFilename(part.contentDisposition);
+        if (!filename.empty()) {
+            part.filename = filename;
+        }
+    }
+    
+    // 如果是multipart，解析子部分
+    if (part.isMultipart() && !part.boundary.empty()) {
+        return parseMultipart(part.content, part.boundary, part);
+    }
+    
+    return true;
+}
+
+bool MIMEParser::parseMultipart(const std::string& content, 
+                                const std::string& boundary,
+                                MIMEPart& part) {
+    std::cout << "[MIMEParser] 解析Multipart，boundary: " << boundary << std::endl;
+    
+    // 分割multipart内容
+    std::vector<std::string> parts = splitMultipart(content, boundary);
+    
+    std::cout << "[MIMEParser] 找到 " << parts.size() << " 个子部分" << std::endl;
+    
+    // 解析每个子部分
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (parts[i].empty()) {
+            continue;
+        }
+        
+        MIMEPart subPart;
+        if (parseMIMEPart(parts[i], subPart)) {
+            part.subParts.push_back(subPart);
+        }
+    }
+    
+    return true;
+}
+
+std::vector<std::string> MIMEParser::splitMultipart(const std::string& content,
+                                                     const std::string& boundary) const {
+    std::vector<std::string> parts;
+    
+    // 构造完整的边界标记
+    std::string startBoundary = "--" + boundary;
+    std::string endBoundary = "--" + boundary + "--";
+    
+    size_t pos = 0;
+    size_t boundaryLen = startBoundary.length();
+    
+    // 查找第一个边界
+    pos = content.find(startBoundary, pos);
+    if (pos == std::string::npos) {
+        return parts;  // 没有找到边界
+    }
+    
+    // 跳过第一个边界后的换行
+    pos += boundaryLen;
+    if (pos < content.length() && content[pos] == '\r') pos++;
+    if (pos < content.length() && content[pos] == '\n') pos++;
+    
+    while (pos < content.length()) {
+        // 查找下一个边界
+        size_t nextBoundary = content.find(startBoundary, pos);
+        
+        if (nextBoundary == std::string::npos) {
+            break;  // 没有更多边界
+        }
+        
+        // 提取这个部分的内容
+        // 需要去除边界前的\r\n
+        size_t endPos = nextBoundary;
+        if (endPos >= 2 && content[endPos - 2] == '\r' && content[endPos - 1] == '\n') {
+            endPos -= 2;
+        } else if (endPos >= 1 && content[endPos - 1] == '\n') {
+            endPos -= 1;
+        }
+        
+        if (endPos > pos) {
+            parts.push_back(content.substr(pos, endPos - pos));
+        }
+        
+        // 检查是否是结束边界
+        if (content.compare(nextBoundary, endBoundary.length(), endBoundary) == 0) {
+            break;  // 到达结束边界
+        }
+        
+        // 移动到下一个部分
+        pos = nextBoundary + boundaryLen;
+        if (pos < content.length() && content[pos] == '\r') pos++;
+        if (pos < content.length() && content[pos] == '\n') pos++;
+    }
+    
+    return parts;
+}
+
+// ============================================================================
+// 内容解码
+// ============================================================================
+
+std::string MIMEParser::decodeContent(const std::string& content,
+                                      const std::string& encoding) {
+    std::string lowerEncoding = MIMEParser().toLowerCase(encoding);
+    
+    if (lowerEncoding == "base64") {
+        return decodeBase64(content);
+    } else if (lowerEncoding == "quoted-printable") {
+        return decodeQuotedPrintable(content);
+    } else {
+        // 7bit, 8bit, binary 或未知编码，直接返回
+        return content;
+    }
+}
+
+std::string MIMEParser::decodeBase64(const std::string& content) {
+    // 清理Base64字符串（移除空白和换行）
+    std::string cleaned = MIMEParser().cleanBase64String(content);
+    
+    // 使用Base64工具解码
+    std::vector<unsigned char> decoded = Base64::decode(cleaned);
+    
+    return std::string(decoded.begin(), decoded.end());
+}
+
+std::string MIMEParser::decodeQuotedPrintable(const std::string& content) {
+    std::string result;
+    
+    for (size_t i = 0; i < content.length(); ++i) {
+        if (content[i] == '=') {
+            if (i + 2 < content.length()) {
+                // 检查是否是软换行（=后面跟\r\n或\n）
+                if (content[i + 1] == '\r' && i + 2 < content.length() && content[i + 2] == '\n') {
+                    // 软换行，跳过
+                    i += 2;
+                    continue;
+                } else if (content[i + 1] == '\n') {
+                    // 软换行，跳过
+                    i += 1;
+                    continue;
+                }
+                
+                // 解码=XX格式
+                std::string hex = content.substr(i + 1, 2);
+                try {
+                    int value = std::stoi(hex, nullptr, 16);
+                    result += static_cast<char>(value);
+                    i += 2;
+                } catch (...) {
+                    // 解析失败，保留原样
+                    result += content[i];
+                }
+            } else {
+                result += content[i];
+            }
+        } else {
+            result += content[i];
+        }
+    }
+    
+    return result;
+}
+
+std::string MIMEParser::cleanBase64String(const std::string& base64Str) const {
+    std::string result;
+    
+    for (char c : base64Str) {
+        // 只保留Base64有效字符
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '+' || c == '/' || c == '=') {
+            result += c;
+        }
+    }
+    
+    return result;
+}
+
+// ============================================================================
+// 内容提取
+// ============================================================================
+
+void MIMEParser::extractTextBodies(const MIMEPart& part, ParsedMail& result) {
+    // 如果是multipart，递归处理子部分
+    if (part.isMultipart()) {
+        for (const auto& subPart : part.subParts) {
+            extractTextBodies(subPart, result);
+        }
+        return;
+    }
+    
+    // 如果是附件，跳过
+    if (part.isAttachment()) {
+        return;
+    }
+    
+    // 解码内容
+    std::string decodedContent = decodeContent(part.content, part.transferEncoding);
+    
+    // 根据类型提取
+    if (part.isText() && result.textBody.empty()) {
+        result.textBody = decodedContent;
+    } else if (part.isHTML() && result.htmlBody.empty()) {
+        result.htmlBody = decodedContent;
+    }
+}
+
+bool MIMEParser::extractAttachments(const MIMEPart& part, 
+                                   std::vector<MIMEPart>& attachments) {
+    // 如果是multipart，递归处理子部分
+    if (part.isMultipart()) {
+        for (const auto& subPart : part.subParts) {
+            extractAttachments(subPart, attachments);
+        }
+        return true;
+    }
+    
+    // 如果是附件，添加到列表
+    if (part.isAttachment()) {
+        attachments.push_back(part);
+        return true;
+    }
+    
+    return false;
+}
+
+bool MIMEParser::saveAttachment(const MIMEPart& attachment, 
+                               const std::string& outputDir) {
+    if (attachment.filename.empty()) {
+        setLastError("附件没有文件名");
+        return false;
+    }
+    
+    // 构造输出文件路径
+    std::string filepath = outputDir;
+    if (!filepath.empty() && filepath.back() != '/' && filepath.back() != '\\') {
+        filepath += "/";
+    }
+    filepath += attachment.filename;
+    
+    // 解码附件内容
+    std::string decodedContent = decodeContent(attachment.content, 
+                                               attachment.transferEncoding);
+    
+    // 写入文件
+    std::ofstream outFile(filepath, std::ios::binary);
+    if (!outFile.is_open()) {
+        setLastError("无法创建文件: " + filepath);
+        return false;
+    }
+    
+    outFile.write(decodedContent.c_str(), decodedContent.length());
+    outFile.close();
+    
+    std::cout << "[MIMEParser] 附件已保存: " << filepath 
+              << " (" << decodedContent.length() << " 字节)" << std::endl;
+    
+    return true;
+}
+
+std::string MIMEParser::extractFilename(const std::string& disposition) const {
+    // Content-Disposition: attachment; filename="document.pdf"
+    // Content-Disposition: inline; filename*=UTF-8''%E6%96%87%E6%A1%A3.pdf
+    
+    size_t pos = disposition.find("filename=");
+    if (pos == std::string::npos) {
+        // 尝试查找 filename*=
+        pos = disposition.find("filename*=");
+        if (pos == std::string::npos) {
+            return "";
+        }
+        // TODO: 处理 RFC 2231 编码的文件名
+        pos += 10;  // 长度of "filename*="
+    } else {
+        pos += 9;  // 长度of "filename="
+    }
+    
+    // 跳过空白
+    while (pos < disposition.length() && std::isspace(disposition[pos])) {
+        pos++;
+    }
+    
+    if (pos >= disposition.length()) {
+        return "";
+    }
+    
+    // 提取文件名
+    std::string filename;
+    bool inQuotes = false;
+    
+    if (disposition[pos] == '"') {
+        inQuotes = true;
+        pos++;
+    }
+    
+    while (pos < disposition.length()) {
+        if (inQuotes) {
+            if (disposition[pos] == '"') {
+                break;
+            }
+            filename += disposition[pos];
+        } else {
+            if (disposition[pos] == ';' || std::isspace(disposition[pos])) {
+                break;
+            }
+            filename += disposition[pos];
+        }
+        pos++;
+    }
+    
+    return filename;
+}
+
 std::string MIMEParser::getLastError() const {
     return m_lastError;
 }
