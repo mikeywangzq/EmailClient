@@ -6,6 +6,7 @@
  */
 
 #include "SocketClient.h"
+#include "SSLSocket.h"  // 添加SSL支持
 #include <cstring>
 #include <sstream>
 #include <iostream>
@@ -31,6 +32,10 @@ SocketClient::SocketClient()
     , m_lastError("")
     , m_host("")
     , m_port(0)
+    , m_sslSocket(nullptr)      // SSL支持：初始化为nullptr
+    , m_useSSL(false)           // SSL支持：默认不使用SSL
+    , m_sslVerifyPeer(false)    // SSL支持：默认不验证证书
+    , m_sslCertFile("")         // SSL支持：证书文件路径为空
 #ifdef _WIN32
     , m_wsaInitialized(false)
 #endif
@@ -54,6 +59,12 @@ SocketClient::~SocketClient() {
     // 关闭连接
     close();
     
+    // 清理SSL Socket对象
+    if (m_sslSocket) {
+        delete m_sslSocket;
+        m_sslSocket = nullptr;
+    }
+    
 #ifdef _WIN32
     // Windows平台：清理WSA
     cleanupWSA();
@@ -74,6 +85,10 @@ SocketClient::SocketClient(SocketClient&& other) noexcept
     , m_serverAddr(other.m_serverAddr)
     , m_host(std::move(other.m_host))
     , m_port(other.m_port)
+    , m_sslSocket(other.m_sslSocket)        // SSL支持
+    , m_useSSL(other.m_useSSL)              // SSL支持
+    , m_sslVerifyPeer(other.m_sslVerifyPeer)  // SSL支持
+    , m_sslCertFile(std::move(other.m_sslCertFile))  // SSL支持
 #ifdef _WIN32
     , m_wsaInitialized(other.m_wsaInitialized)
 #endif
@@ -81,6 +96,8 @@ SocketClient::SocketClient(SocketClient&& other) noexcept
     // 将被移动对象置为无效状态
     other.m_socket = INVALID_SOCKET_HANDLE;
     other.m_connected = false;
+    other.m_sslSocket = nullptr;  // SSL支持：防止double free
+    other.m_useSSL = false;
 #ifdef _WIN32
     other.m_wsaInitialized = false;
 #endif
@@ -116,8 +133,9 @@ SocketClient& SocketClient::operator=(SocketClient&& other) noexcept {
 // 公共接口实现
 // ============================================================================
 
-bool SocketClient::connect(const std::string& host, uint16_t port) {
-    std::cout << "[SocketClient] 尝试连接到 " << host << ":" << port << std::endl;
+bool SocketClient::connect(const std::string& host, uint16_t port, bool useSSL) {
+    std::cout << "[SocketClient] 尝试连接到 " << host << ":" << port 
+              << (useSSL ? " (SSL)" : " (明文)") << std::endl;
     
     // 如果已经连接，先关闭旧连接
     if (m_connected) {
@@ -128,6 +146,37 @@ bool SocketClient::connect(const std::string& host, uint16_t port) {
     // 保存连接参数
     m_host = host;
     m_port = port;
+    m_useSSL = useSSL;
+    
+    // 如果使用SSL，委托给SSLSocket处理
+    if (useSSL) {
+        std::cout << "[SocketClient] 使用SSL模式连接" << std::endl;
+        
+        // 创建SSLSocket对象（如果还没有）
+        if (!m_sslSocket) {
+            m_sslSocket = new SSLSocket();
+        }
+        
+        // 配置SSL选项
+        m_sslSocket->setVerifyPeer(m_sslVerifyPeer);
+        if (!m_sslCertFile.empty()) {
+            m_sslSocket->setCertificateFile(m_sslCertFile);
+        }
+        
+        // 连接（直接SSL）
+        if (m_sslSocket->connect(host, static_cast<int>(port), true)) {
+            m_connected = true;
+            std::cout << "[SocketClient] SSL连接成功！" << std::endl;
+            return true;
+        } else {
+            m_lastError = m_sslSocket->getLastError();
+            std::cerr << "[SocketClient] SSL连接失败: " << m_lastError << std::endl;
+            return false;
+        }
+    }
+    
+    // 明文连接（原有逻辑）
+    std::cout << "[SocketClient] 使用明文模式连接" << std::endl;
     
     // 步骤1: 解析主机名
     std::string resolvedIP;
@@ -190,7 +239,7 @@ bool SocketClient::send(const std::string& data) {
 }
 
 bool SocketClient::send(const char* data, size_t length) {
-    if (!m_connected || m_socket == INVALID_SOCKET_HANDLE) {
+    if (!m_connected) {
         setLastError("未连接到服务器");
         std::cerr << "[SocketClient] " << m_lastError << std::endl;
         return false;
@@ -198,6 +247,22 @@ bool SocketClient::send(const char* data, size_t length) {
     
     if (data == nullptr || length == 0) {
         setLastError("发送数据为空");
+        return false;
+    }
+    
+    // SSL模式：使用SSLSocket发送
+    if (m_useSSL && m_sslSocket) {
+        std::string dataStr(data, length);
+        bool result = m_sslSocket->send(dataStr);
+        if (!result) {
+            m_lastError = m_sslSocket->getLastError();
+        }
+        return result;
+    }
+    
+    // 明文模式：使用原有逻辑
+    if (m_socket == INVALID_SOCKET_HANDLE) {
+        setLastError("Socket句柄无效");
         return false;
     }
     
@@ -254,7 +319,7 @@ bool SocketClient::receive(char* buffer, size_t maxLength,
                            size_t& bytesReceived, int timeoutMs) {
     bytesReceived = 0;
     
-    if (!m_connected || m_socket == INVALID_SOCKET_HANDLE) {
+    if (!m_connected) {
         setLastError("未连接到服务器");
         std::cerr << "[SocketClient] " << m_lastError << std::endl;
         return false;
@@ -262,6 +327,37 @@ bool SocketClient::receive(char* buffer, size_t maxLength,
     
     if (buffer == nullptr || maxLength == 0) {
         setLastError("接收缓冲区无效");
+        return false;
+    }
+    
+    // SSL模式：使用SSLSocket接收
+    if (m_useSSL && m_sslSocket) {
+        int received;
+        if (timeoutMs > 0) {
+            received = m_sslSocket->receiveWithTimeout(buffer, static_cast<int>(maxLength), 
+                                                       timeoutMs / 1000);
+        } else {
+            received = m_sslSocket->receive(buffer, static_cast<int>(maxLength));
+        }
+        
+        if (received > 0) {
+            bytesReceived = static_cast<size_t>(received);
+            std::cout << "[SocketClient] SSL接收到 " << bytesReceived << " 字节" << std::endl;
+            return true;
+        } else if (received == 0) {
+            setLastError("连接已关闭");
+            m_connected = false;
+            return false;
+        } else {
+            m_lastError = m_sslSocket->getLastError();
+            std::cerr << "[SocketClient] SSL接收失败: " << m_lastError << std::endl;
+            return false;
+        }
+    }
+    
+    // 明文模式：使用原有逻辑
+    if (m_socket == INVALID_SOCKET_HANDLE) {
+        setLastError("Socket句柄无效");
         return false;
     }
     
@@ -351,6 +447,13 @@ bool SocketClient::receive(char* buffer, size_t maxLength,
 }
 
 void SocketClient::close() {
+    // 如果是SSL连接，先关闭SSL Socket
+    if (m_useSSL && m_sslSocket) {
+        std::cout << "[SocketClient] 关闭SSL连接" << std::endl;
+        m_sslSocket->close();
+    }
+    
+    // 关闭普通Socket
     if (m_socket != INVALID_SOCKET_HANDLE) {
         std::cout << "[SocketClient] 关闭Socket连接" << std::endl;
         
@@ -364,9 +467,16 @@ void SocketClient::close() {
     }
     
     m_connected = false;
+    m_useSSL = false;
 }
 
 bool SocketClient::isConnected() const {
+    // 如果使用SSL，检查SSL Socket的连接状态
+    if (m_useSSL && m_sslSocket) {
+        return m_sslSocket->isConnected();
+    }
+    
+    // 明文连接，检查普通Socket状态
     return m_connected && (m_socket != INVALID_SOCKET_HANDLE);
 }
 
@@ -576,6 +686,68 @@ std::string SocketClient::getSystemErrorMessage(int errorCode) const {
     return std::string(strerror(errorCode)) + " (错误码: " + 
            std::to_string(errorCode) + ")";
 #endif
+}
+
+// ============================================================================
+// SSL支持方法
+// ============================================================================
+
+bool SocketClient::upgradeToSSL() {
+    std::cout << "[SocketClient] 升级到SSL连接（STARTTLS）" << std::endl;
+    
+    if (!m_connected) {
+        setLastError("未连接到服务器，无法升级为SSL");
+        std::cerr << "[SocketClient] " << m_lastError << std::endl;
+        return false;
+    }
+    
+    if (m_useSSL) {
+        std::cout << "[SocketClient] 已经是SSL连接，无需升级" << std::endl;
+        return true;
+    }
+    
+    // 创建SSLSocket对象（如果还没有）
+    if (!m_sslSocket) {
+        m_sslSocket = new SSLSocket();
+    }
+    
+    // 配置SSL选项
+    m_sslSocket->setVerifyPeer(m_sslVerifyPeer);
+    if (!m_sslCertFile.empty()) {
+        m_sslSocket->setCertificateFile(m_sslCertFile);
+    }
+    
+    // 注意：STARTTLS升级比较复杂，需要将现有socket转移给SSLSocket
+    // 这里简化处理：先明文连接，然后调用upgradeToSSL
+    std::cout << "[SocketClient] 警告：当前实现不支持STARTTLS升级已有连接" << std::endl;
+    std::cout << "[SocketClient] 建议：发送STARTTLS命令后，关闭并重新以SSL模式连接" << std::endl;
+    
+    setLastError("STARTTLS升级功能尚未完全实现");
+    return false;
+}
+
+void SocketClient::setSSLVerifyPeer(bool verify) {
+    m_sslVerifyPeer = verify;
+    std::cout << "[SocketClient] SSL证书验证: " << (verify ? "启用" : "禁用") << std::endl;
+    
+    // 如果SSL Socket已创建，立即应用设置
+    if (m_sslSocket) {
+        m_sslSocket->setVerifyPeer(verify);
+    }
+}
+
+void SocketClient::setSSLCertificateFile(const std::string& certFile) {
+    m_sslCertFile = certFile;
+    std::cout << "[SocketClient] SSL证书文件: " << certFile << std::endl;
+    
+    // 如果SSL Socket已创建，立即应用设置
+    if (m_sslSocket) {
+        m_sslSocket->setCertificateFile(certFile);
+    }
+}
+
+bool SocketClient::isSSLEnabled() const {
+    return m_useSSL;
 }
 
 } // namespace Socket
