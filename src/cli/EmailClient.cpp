@@ -23,6 +23,12 @@
     #define CLEAR_SCREEN "clear"
 #endif
 
+// 使用 Protocol 命名空间中的类型
+using Protocol::SMTPClient;
+using Protocol::POP3Client;
+using Protocol::MailInfo;
+using Protocol::MailContent;
+
 // ============================================================================
 // 构造和析构
 // ============================================================================
@@ -455,10 +461,19 @@ void EmailClient::showSendMailMenu() {
     clearScreen();
     printHeader("发送邮件");
     
+    if (!m_currentAccount) {
+        printError("请先配置并选择账户");
+        pause();
+        return;
+    }
+    
+    printInfo("当前发件人: " + m_currentAccount->email);
+    std::cout << std::endl;
+    
     printSeparator('-');
     std::cout << "  1. 快速发送（单个收件人）" << std::endl;
-    std::cout << "  2. 详细发送（多个收件人、抄送等）" << std::endl;
-    std::cout << "  0. 返回" << std::endl;
+    std::cout << "  2. 详细发送（支持多收件人、抄送）" << std::endl;
+    std::cout << "  0. 返回主菜单" << std::endl;
     printSeparator('-');
     std::cout << std::endl;
     
@@ -483,10 +498,13 @@ void EmailClient::sendQuickMail() {
     printHeader("快速发送邮件");
     
     // 获取收件人
-    std::string recipient = getUserInput("收件人: ");
-    if (!validateEmail(recipient)) {
-        printError("收件人邮箱格式无效");
-        return;
+    std::string recipient;
+    while (true) {
+        recipient = getUserInput("收件人: ");
+        if (validateEmail(recipient)) {
+            break;
+        }
+        printError("收件人邮箱格式无效，请重新输入");
     }
     
     // 获取主题
@@ -496,59 +514,213 @@ void EmailClient::sendQuickMail() {
     }
     
     // 获取正文
-    std::string body = getMultilineInput("正文（单独一行输入.结束）");
+    printInfo("请输入邮件正文（单独一行输入 . 结束）：");
+    std::string content = getMultilineInput("", ".");
+    
+    if (content.empty()) {
+        printWarning("邮件内容为空");
+    }
+    
+    // 显示邮件摘要
+    std::cout << std::endl;
+    printSeparator('-', 70);
+    printInfo("邮件预览：");
+    std::cout << "  发件人: " << m_currentAccount->email << std::endl;
+    std::cout << "  收件人: " << recipient << std::endl;
+    std::cout << "  主  题: " << subject << std::endl;
+    std::cout << "  内容预览: " << truncateString(content, 60) << std::endl;
+    printSeparator('-', 70);
+    std::cout << std::endl;
     
     // 确认发送
-    std::cout << std::endl;
-    printInfo("邮件信息：");
-    std::cout << "  收件人: " << recipient << std::endl;
-    std::cout << "  主题: " << subject << std::endl;
-    std::cout << "  正文: " << body.substr(0, 50) 
-              << (body.length() > 50 ? "..." : "") << std::endl;
-    std::cout << std::endl;
-    
-    if (!confirmAction("确认发送？")) {
-        printInfo("已取消");
+    if (!confirmAction("确认发送邮件？")) {
+        printInfo("已取消发送");
         return;
     }
     
     // 发送邮件
-    printInfo("正在连接SMTP服务器...");
+    std::cout << std::endl;
+    printInfo("正在连接SMTP服务器 " + m_currentAccount->smtpServer + ":" + 
+              std::to_string(m_currentAccount->smtpPort) + " ...");
     
-    Protocol::SMTPClient smtp;
+    SMTPClient smtp;
     if (!smtp.connect(m_currentAccount->smtpServer, m_currentAccount->smtpPort)) {
         printError("连接失败: " + smtp.getLastError());
         return;
     }
+    printSuccess("已连接到SMTP服务器");
     
-    printInfo("正在认证...");
+    printInfo("正在进行身份认证...");
     if (!smtp.authenticate(m_currentAccount->email, m_currentAccount->password)) {
         printError("认证失败: " + smtp.getLastError());
         smtp.disconnect();
         return;
     }
+    printSuccess("认证成功");
     
     printInfo("正在发送邮件...");
     smtp.setSender(m_currentAccount->email, m_currentAccount->name);
     smtp.addRecipient(recipient);
     smtp.setSubject(subject);
-    smtp.setContent(body);
+    smtp.setContent(content);
     
     if (smtp.sendMail()) {
-        printSuccess("邮件发送成功！");
+        std::cout << std::endl;
+        printSuccess("✉ 邮件发送成功！");
     } else {
+        std::cout << std::endl;
         printError("发送失败: " + smtp.getLastError());
     }
     
     smtp.disconnect();
+    printInfo("已断开连接");
 }
 
 void EmailClient::sendMail() {
     clearScreen();
     printHeader("详细发送邮件");
     
-    printInfo("此功能将在后续版本中实现");
-    printInfo("当前请使用快速发送功能");
+    // 收件人列表
+    std::vector<std::string> recipients;
+    printInfo("输入收件人邮箱地址（输入空行结束）：");
+    while (true) {
+        std::string to = getUserInput("  收件人 #" + std::to_string(recipients.size() + 1) + ": ");
+        if (to.empty()) {
+            break;
+        }
+        if (validateEmail(to)) {
+            recipients.push_back(to);
+            printSuccess("已添加: " + to);
+        } else {
+            printError("邮箱格式无效，请重新输入");
+        }
+    }
+    
+    if (recipients.empty()) {
+        printError("至少需要一个收件人");
+        return;
+    }
+    
+    // 抄送列表（可选）
+    std::vector<std::string> ccList;
+    std::cout << std::endl;
+    if (confirmAction("是否添加抄送（CC）？")) {
+        printInfo("输入抄送地址（输入空行结束）：");
+        while (true) {
+            std::string cc = getUserInput("  抄送 #" + std::to_string(ccList.size() + 1) + ": ");
+            if (cc.empty()) {
+                break;
+            }
+            if (validateEmail(cc)) {
+                ccList.push_back(cc);
+                printSuccess("已添加: " + cc);
+            } else {
+                printError("邮箱格式无效，请重新输入");
+            }
+        }
+    }
+    
+    // 主题
+    std::cout << std::endl;
+    std::string subject = getUserInput("主题: ");
+    if (subject.empty()) {
+        printWarning("主题为空");
+    }
+    
+    // 正文
+    std::cout << std::endl;
+    printInfo("请输入邮件正文（单独一行输入 . 结束）：");
+    std::string content = getMultilineInput("", ".");
+    
+    if (content.empty()) {
+        printWarning("邮件内容为空");
+    }
+    
+    // 显示邮件摘要
+    std::cout << std::endl;
+    printSeparator('-', 70);
+    printInfo("邮件预览：");
+    std::cout << "  发件人: " << m_currentAccount->email << std::endl;
+    std::cout << "  收件人: ";
+    for (size_t i = 0; i < recipients.size(); i++) {
+        if (i > 0) std::cout << ", ";
+        std::cout << recipients[i];
+    }
+    std::cout << std::endl;
+    
+    if (!ccList.empty()) {
+        std::cout << "  抄  送: ";
+        for (size_t i = 0; i < ccList.size(); i++) {
+            if (i > 0) std::cout << ", ";
+            std::cout << ccList[i];
+        }
+        std::cout << std::endl;
+    }
+    
+    std::cout << "  主  题: " << subject << std::endl;
+    std::cout << "  内容预览: " << truncateString(content, 60) << std::endl;
+    printSeparator('-', 70);
+    std::cout << std::endl;
+    
+    // 确认发送
+    if (!confirmAction("确认发送邮件？")) {
+        printInfo("已取消发送");
+        return;
+    }
+    
+    // 发送邮件
+    std::cout << std::endl;
+    printInfo("正在连接SMTP服务器 " + m_currentAccount->smtpServer + ":" + 
+              std::to_string(m_currentAccount->smtpPort) + " ...");
+    
+    SMTPClient smtp;
+    if (!smtp.connect(m_currentAccount->smtpServer, m_currentAccount->smtpPort)) {
+        printError("连接失败: " + smtp.getLastError());
+        return;
+    }
+    printSuccess("已连接到SMTP服务器");
+    
+    printInfo("正在进行身份认证...");
+    if (!smtp.authenticate(m_currentAccount->email, m_currentAccount->password)) {
+        printError("认证失败: " + smtp.getLastError());
+        smtp.disconnect();
+        return;
+    }
+    printSuccess("认证成功");
+    
+    printInfo("正在发送邮件...");
+    
+    // 设置发件人
+    smtp.setSender(m_currentAccount->email, m_currentAccount->name);
+    
+    // 添加收件人
+    for (const auto& to : recipients) {
+        smtp.addRecipient(to);
+    }
+    
+    // 添加抄送（如果有的话，需要检查SMTPClient是否支持addCc方法）
+    // 注意：如果SMTPClient没有addCc方法，可以将CC也作为收件人添加
+    for (const auto& cc : ccList) {
+        smtp.addRecipient(cc);  // 临时方案：将CC也加入收件人
+    }
+    
+    smtp.setSubject(subject);
+    smtp.setContent(content);
+    
+    if (smtp.sendMail()) {
+        std::cout << std::endl;
+        printSuccess("✉ 邮件发送成功！");
+        printInfo("收件人数量: " + std::to_string(recipients.size()));
+        if (!ccList.empty()) {
+            printInfo("抄送数量: " + std::to_string(ccList.size()));
+        }
+    } else {
+        std::cout << std::endl;
+        printError("发送失败: " + smtp.getLastError());
+    }
+    
+    smtp.disconnect();
+    printInfo("已断开连接");
 }
 
 // ============================================================================
@@ -558,12 +730,21 @@ void EmailClient::sendMail() {
 void EmailClient::showReceiveMenu() {
     printHeader("接收邮件");
     
+    if (!m_currentAccount) {
+        printError("请先配置并选择账户");
+        pause();
+        return;
+    }
+    
+    printInfo("当前账户: " + m_currentAccount->email);
+    std::cout << std::endl;
+    
     printSeparator('-');
     std::cout << "  1. 查看邮件列表" << std::endl;
     std::cout << "  2. 阅读邮件" << std::endl;
     std::cout << "  3. 删除邮件" << std::endl;
-    std::cout << "  4. 刷新列表" << std::endl;
-    std::cout << "  0. 返回" << std::endl;
+    std::cout << "  4. 刷新缓存" << std::endl;
+    std::cout << "  0. 返回主菜单" << std::endl;
     printSeparator('-');
     std::cout << std::endl;
 }
@@ -590,7 +771,8 @@ void EmailClient::handleReceiveMenu() {
                 break;
             case 4:
                 m_mailListCached = false;
-                printInfo("缓存已清除");
+                m_mailListCache.clear();
+                printSuccess("缓存已清除");
                 pause();
                 break;
             case 0:
@@ -603,25 +785,244 @@ void EmailClient::listMails() {
     clearScreen();
     printHeader("邮件列表");
     
-    printInfo("此功能将在后续版本中实现");
+    printInfo("正在连接POP3服务器 " + m_currentAccount->pop3Server + ":" + 
+              std::to_string(m_currentAccount->pop3Port) + " ...");
+    
+    POP3Client pop3;
+    
+    if (!pop3.connect(m_currentAccount->pop3Server, m_currentAccount->pop3Port)) {
+        printError("连接失败: " + pop3.getLastError());
+        return;
+    }
+    printSuccess("已连接到POP3服务器");
+    
+    printInfo("正在进行身份认证...");
+    if (!pop3.authenticate(m_currentAccount->email, m_currentAccount->password)) {
+        printError("认证失败: " + pop3.getLastError());
+        pop3.disconnect();
+        return;
+    }
+    printSuccess("认证成功");
+    
+    // 获取邮件统计信息
+    int count;
+    long totalSize;
+    if (!pop3.stat(count, totalSize)) {
+        printError("获取邮件统计失败: " + pop3.getLastError());
+        pop3.disconnect();
+        return;
+    }
+    
+    std::cout << std::endl;
+    printInfo("邮箱统计信息：");
+    std::cout << "  总邮件数: " << count << std::endl;
+    std::cout << "  总大小: " << formatFileSize(totalSize) << std::endl;
+    std::cout << std::endl;
+    
+    if (count == 0) {
+        printInfo("邮箱为空，没有邮件");
+        pop3.disconnect();
+        return;
+    }
+    
+    // 获取邮件列表
+    printInfo("正在获取邮件列表...");
+    std::vector<Protocol::MailInfo> mails;
+    if (!pop3.list(mails)) {
+        printError("获取邮件列表失败: " + pop3.getLastError());
+        pop3.disconnect();
+        return;
+    }
+    
+    // 缓存邮件列表
+    m_mailListCache = mails;
+    m_mailListCached = true;
+    
+    // 显示邮件列表
+    std::cout << std::endl;
+    printSeparator('-', 70);
+    std::cout << std::left 
+              << std::setw(8) << "编号"
+              << std::setw(20) << "大小"
+              << std::setw(15) << "状态" << std::endl;
+    printSeparator('-', 70);
+    
+    for (const auto& mail : mails) {
+        std::cout << std::left 
+                  << std::setw(8) << mail.id
+                  << std::setw(20) << formatFileSize(mail.size)
+                  << std::setw(15) << (mail.deleted ? "[已删除]" : "[正常]") << std::endl;
+    }
+    
+    printSeparator('-', 70);
+    std::cout << std::endl;
+    printSuccess("共 " + std::to_string(mails.size()) + " 封邮件");
+    
+    pop3.disconnect();
+    printInfo("已断开连接");
 }
 
 void EmailClient::readMail() {
     clearScreen();
     printHeader("阅读邮件");
     
-    printInfo("此功能将在后续版本中实现");
+    int mailId = getIntInput("请输入邮件编号: ", 1, 9999);
+    
+    std::cout << std::endl;
+    printInfo("正在连接POP3服务器...");
+    
+    POP3Client pop3;
+    
+    if (!pop3.connect(m_currentAccount->pop3Server, m_currentAccount->pop3Port)) {
+        printError("连接失败: " + pop3.getLastError());
+        return;
+    }
+    printSuccess("已连接");
+    
+    printInfo("正在认证...");
+    if (!pop3.authenticate(m_currentAccount->email, m_currentAccount->password)) {
+        printError("认证失败: " + pop3.getLastError());
+        pop3.disconnect();
+        return;
+    }
+    printSuccess("认证成功");
+    
+    printInfo("正在获取邮件内容...");
+    Protocol::MailContent mail;
+    if (!pop3.retrieve(mailId, mail)) {
+        printError("获取邮件失败: " + pop3.getLastError());
+        printInfo("提示：请确认邮件编号是否正确");
+        pop3.disconnect();
+        return;
+    }
+    
+    pop3.disconnect();
+    
+    // 显示邮件内容
+    clearScreen();
+    displayMailContent(mail);
 }
 
 void EmailClient::deleteMail() {
     clearScreen();
     printHeader("删除邮件");
     
-    printInfo("此功能将在后续版本中实现");
+    int mailId = getIntInput("请输入要删除的邮件编号: ", 1, 9999);
+    
+    std::cout << std::endl;
+    printWarning("警告：删除操作不可恢复！");
+    if (!confirmAction("确定要删除邮件 #" + std::to_string(mailId) + " 吗？")) {
+        printInfo("已取消删除");
+        return;
+    }
+    
+    std::cout << std::endl;
+    printInfo("正在连接POP3服务器...");
+    
+    POP3Client pop3;
+    
+    if (!pop3.connect(m_currentAccount->pop3Server, m_currentAccount->pop3Port)) {
+        printError("连接失败: " + pop3.getLastError());
+        return;
+    }
+    printSuccess("已连接");
+    
+    printInfo("正在认证...");
+    if (!pop3.authenticate(m_currentAccount->email, m_currentAccount->password)) {
+        printError("认证失败: " + pop3.getLastError());
+        pop3.disconnect();
+        return;
+    }
+    printSuccess("认证成功");
+    
+    printInfo("正在删除邮件...");
+    if (pop3.deleteMail(mailId)) {
+        printSuccess("邮件 #" + std::to_string(mailId) + " 已标记为删除");
+        printInfo("邮件将在断开连接时从服务器永久删除");
+    } else {
+        printError("删除失败: " + pop3.getLastError());
+    }
+    
+    pop3.disconnect();
+    
+    // 清除缓存
+    m_mailListCached = false;
+    m_mailListCache.clear();
 }
 
 void EmailClient::downloadAllMails() {
-    printInfo("批量下载功能将在后续版本中实现");
+    clearScreen();
+    printHeader("批量下载邮件");
+    
+    printInfo("正在连接POP3服务器...");
+    
+    POP3Client pop3;
+    
+    if (!pop3.connect(m_currentAccount->pop3Server, m_currentAccount->pop3Port)) {
+        printError("连接失败: " + pop3.getLastError());
+        pause();
+        return;
+    }
+    printSuccess("已连接");
+    
+    if (!pop3.authenticate(m_currentAccount->email, m_currentAccount->password)) {
+        printError("认证失败: " + pop3.getLastError());
+        pop3.disconnect();
+        pause();
+        return;
+    }
+    printSuccess("认证成功");
+    
+    // 获取邮件数量
+    int count;
+    long totalSize;
+    if (!pop3.stat(count, totalSize)) {
+        printError("获取邮件统计失败: " + pop3.getLastError());
+        pop3.disconnect();
+        pause();
+        return;
+    }
+    
+    if (count == 0) {
+        printInfo("邮箱为空，没有邮件可下载");
+        pop3.disconnect();
+        pause();
+        return;
+    }
+    
+    std::cout << std::endl;
+    printInfo("准备下载 " + std::to_string(count) + " 封邮件");
+    
+    if (!confirmAction("确认开始下载？")) {
+        pop3.disconnect();
+        return;
+    }
+    
+    std::cout << std::endl;
+    int successCount = 0;
+    int failCount = 0;
+    
+    for (int i = 1; i <= count; i++) {
+        displayProgress(i, count, "下载进度");
+        
+        Protocol::MailContent mail;
+        if (pop3.retrieve(i, mail)) {
+            successCount++;
+            // 这里可以将邮件保存到文件
+        } else {
+            failCount++;
+        }
+    }
+    
+    std::cout << std::endl << std::endl;
+    printSuccess("下载完成！");
+    printInfo("成功: " + std::to_string(successCount) + " 封");
+    if (failCount > 0) {
+        printWarning("失败: " + std::to_string(failCount) + " 封");
+    }
+    
+    pop3.disconnect();
+    pause();
 }
 
 // ============================================================================
@@ -869,12 +1270,14 @@ void EmailClient::printWarning(const std::string& message) {
 
 void EmailClient::displayMailSummary(int index, const Protocol::MailInfo& info) {
     std::cout << std::setw(4) << index << " | ";
-    std::cout << std::setw(30) << truncateString(info.from, 30) << " | ";
-    std::cout << std::setw(40) << truncateString(info.subject, 40) << " | ";
-    std::cout << formatFileSize(info.size) << std::endl;
+    std::cout << std::setw(20) << formatFileSize(info.size) << " | ";
+    std::cout << (info.deleted ? "[已删除]" : "[正常]") << std::endl;
 }
 
 void EmailClient::displayMailContent(const Protocol::MailContent& mail) {
+    printHeader("邮件内容");
+    
+    std::cout << "邮件编号: " << mail.id << std::endl;
     printSeparator('-', 70);
     std::cout << "发件人: " << mail.from << std::endl;
     std::cout << "收件人: " << mail.to << std::endl;
@@ -882,9 +1285,22 @@ void EmailClient::displayMailContent(const Protocol::MailContent& mail) {
     std::cout << "日  期: " << mail.date << std::endl;
     printSeparator('-', 70);
     std::cout << std::endl;
-    std::cout << mail.body << std::endl;
+    std::cout << "正文:" << std::endl;
     std::cout << std::endl;
-    printSeparator('-', 70);
+    
+    // 显示邮件内容（如果过长则截断）
+    const size_t maxDisplayLength = 2000;
+    if (mail.content.length() > maxDisplayLength) {
+        std::cout << mail.content.substr(0, maxDisplayLength) << std::endl;
+        std::cout << std::endl;
+        printWarning("... (内容过长，仅显示前 " + std::to_string(maxDisplayLength) + " 字符) ...");
+        printInfo("完整内容共 " + std::to_string(mail.content.length()) + " 字符");
+    } else {
+        std::cout << mail.content << std::endl;
+    }
+    
+    std::cout << std::endl;
+    printSeparator('=', 70);
 }
 
 void EmailClient::displayAccountCard(const AccountConfig& account, bool isDefault, int index) {

@@ -21,6 +21,14 @@
 #include "core/protocol/POP3Client.h"
 #include "cli/ConfigManager.h"
 
+// 使用 Protocol 命名空间中的类型
+namespace Protocol {
+    class SMTPClient;
+    class POP3Client;
+    struct MailInfo;
+    struct MailContent;
+}
+
 /**
  * @class EmailClient
  * @brief 邮件客户端主类
