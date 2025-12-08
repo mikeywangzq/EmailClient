@@ -20,16 +20,8 @@
 #include <QStackedWidget>
 #include <QCheckBox>
 
-// 前向声明
-namespace EmailClient {
-    namespace Cli {
-        class ConfigManager;
-        struct AccountConfig;
-    }
-}
-
-using ConfigManager = EmailClient::Cli::ConfigManager;
-using AccountConfig = EmailClient::Cli::AccountConfig;
+// 包含配置管理器
+#include "cli/ConfigManager.h"
 
 /**
  * @class AccountDialog

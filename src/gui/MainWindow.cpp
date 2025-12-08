@@ -7,8 +7,8 @@
  */
 
 #include "gui/MainWindow.h"
-// #include "gui/ComposeDialog.h"      // 待实现
-// #include "gui/AccountDialog.h"      // 待实现
+#include "gui/ComposeDialog.h"
+#include "gui/AccountDialog.h"
 // #include "gui/SettingsDialog.h"     // 待实现
 #include <QMessageBox>
 #include <QProgressBar>
@@ -899,13 +899,19 @@ void MainWindow::onNewMail() {
     qDebug() << "[MainWindow] onNewMail()";
     
     if (!checkAccount()) {
+        QMessageBox::warning(this, "提示", "请先配置邮箱账户");
         return;
     }
     
-    // TODO: 实现写邮件对话框
-    QMessageBox::information(this, "提示", 
-        "写邮件功能正在开发中...\n\n"
-        "将在下一个版本中实现 ComposeDialog 对话框。");
+    // 创建写邮件对话框
+    ComposeDialog dialog(m_currentAccount, this);
+    
+    if (dialog.exec() == QDialog::Accepted) {
+        updateStatusBar("邮件已发送");
+        qDebug() << "[MainWindow] 邮件发送成功";
+    } else {
+        qDebug() << "[MainWindow] 取消发送邮件";
+    }
 }
 
 void MainWindow::onRefresh() {
@@ -943,12 +949,35 @@ void MainWindow::onDeleteMail() {
 void MainWindow::onAccountSettings() {
     qDebug() << "[MainWindow] onAccountSettings()";
     
-    // TODO: 实现账户管理对话框
-    QMessageBox::information(this, "提示", 
-        "账户管理功能正在开发中...\n\n"
-        "将在下一个版本中实现 AccountDialog 对话框。\n\n"
-        "当前账户: " + QString::fromStdString(
-            m_currentAccount ? m_currentAccount->email : "未配置"));
+    // 创建账户管理对话框
+    AccountDialog dialog(&m_config, this);
+    
+    if (dialog.exec() == QDialog::Accepted) {
+        // 配置已保存，重新加载账户
+        bool hadAccount = (m_currentAccount != nullptr);
+        m_currentAccount = m_config.getDefaultAccount();
+        
+        // 更新界面显示
+        updateAccountDisplay();
+        updateWindowTitle();
+        
+        if (m_currentAccount) {
+            qDebug() << "[MainWindow] 账户配置已更新:" 
+                     << QString::fromStdString(m_currentAccount->email);
+            
+            // 如果之前没有账户，现在有了，自动刷新邮件列表
+            if (!hadAccount) {
+                updateStatusBar("账户配置成功，正在加载邮件...");
+                loadMailList();
+            } else {
+                // 重新加载邮件列表
+                onRefresh();
+            }
+        } else {
+            updateStatusBar("未配置账户");
+            clearMailList();
+        }
+    }
 }
 
 void MainWindow::onSettings() {

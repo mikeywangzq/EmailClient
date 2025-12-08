@@ -1,0 +1,14 @@
+# 邮箱配置文件
+# 自动生成，请勿手动编辑
+# 生成时间: Dec  8 2025 23:12:35
+
+[Account]
+Name=mikey
+Email=592159453@qq.com
+Password=2c37383820242022252030302c2d2929
+SMTPServer=smtp.qq.com
+SMTPPort=587
+POP3Server=pop.qq.com
+POP3Port=995
+Default=true
+

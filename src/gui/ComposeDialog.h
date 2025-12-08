@@ -21,14 +21,8 @@
 #include <QFormLayout>
 #include <QProgressBar>
 
-// 前向声明
-namespace EmailClient {
-    namespace Cli {
-        struct AccountConfig;
-    }
-}
-
-using AccountConfig = EmailClient::Cli::AccountConfig;
+// 包含配置管理器
+#include "cli/ConfigManager.h"
 
 /**
  * @class ComposeDialog

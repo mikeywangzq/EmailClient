@@ -52,12 +52,12 @@ AccountDialog::AccountDialog(ConfigManager *config, QWidget *parent)
     
     // 初始化邮箱类型
     m_mailTypes = {
-        {"QQ邮箱", "smtp.qq.com", 587, "pop.qq.com", 995, true, true},
-        {"163邮箱", "smtp.163.com", 465, "pop.163.com", 995, true, true},
+        {"QQ邮箱", "smtp.qq.com", 587, "pop.qq.com", 995, false, true},  // 587用STARTTLS
+        {"163邮箱", "smtp.163.com", 465, "pop.163.com", 995, true, true}, // 465用SSL
         {"126邮箱", "smtp.126.com", 465, "pop.126.com", 995, true, true},
-        {"Gmail", "smtp.gmail.com", 587, "pop.gmail.com", 995, true, true},
-        {"Outlook", "smtp-mail.outlook.com", 587, "outlook.office365.com", 995, true, true},
-        {"自定义", "", 587, "", 995, true, true}
+        {"Gmail", "smtp.gmail.com", 587, "pop.gmail.com", 995, false, true},
+        {"Outlook", "smtp-mail.outlook.com", 587, "outlook.office365.com", 995, false, true},
+        {"自定义", "", 587, "", 995, false, true}
     };
     
     setupUI();
@@ -394,11 +394,11 @@ void AccountDialog::updateAccountDetails(const AccountConfig &account) {
     
     m_smtpServerEdit->setText(QString::fromStdString(account.smtpServer));
     m_smtpPortSpin->setValue(account.smtpPort);
-    m_smtpSSLCheck->setChecked(account.smtpSSL);
+    m_smtpSSLCheck->setChecked(account.smtpUseSSL);
     
     m_pop3ServerEdit->setText(QString::fromStdString(account.pop3Server));
     m_pop3PortSpin->setValue(account.pop3Port);
-    m_pop3SSLCheck->setChecked(account.pop3SSL);
+    m_pop3SSLCheck->setChecked(account.pop3UseSSL);
     
     // 启用详情编辑
     m_nameEdit->setEnabled(true);
@@ -453,11 +453,11 @@ AccountConfig AccountDialog::getAccountFromUI() {
     
     account.smtpServer = m_smtpServerEdit->text().trimmed().toStdString();
     account.smtpPort = m_smtpPortSpin->value();
-    account.smtpSSL = m_smtpSSLCheck->isChecked();
+    account.smtpUseSSL = m_smtpSSLCheck->isChecked();
     
     account.pop3Server = m_pop3ServerEdit->text().trimmed().toStdString();
     account.pop3Port = m_pop3PortSpin->value();
-    account.pop3SSL = m_pop3SSLCheck->isChecked();
+    account.pop3UseSSL = m_pop3SSLCheck->isChecked();
     
     return account;
 }
@@ -476,8 +476,8 @@ void AccountDialog::saveCurrentAccount() {
     // 更新配置
     std::vector<AccountConfig> accounts = m_config->getAllAccounts();
     if (m_selectedIndex < static_cast<int>(accounts.size())) {
-        // 更新账户（保留原邮箱地址作为key）
-        m_config->updateAccount(accounts[m_selectedIndex].email, account);
+        // 更新账户
+        m_config->updateAccount(account);
         qDebug() << "[AccountDialog] 更新账户:" << QString::fromStdString(account.email);
     }
 }
@@ -540,10 +540,10 @@ void AccountDialog::onAddAccount() {
     newAccount.password = "";
     newAccount.smtpServer = "";
     newAccount.smtpPort = 587;
-    newAccount.smtpSSL = true;
+    newAccount.smtpUseSSL = true;
     newAccount.pop3Server = "";
     newAccount.pop3Port = 995;
-    newAccount.pop3SSL = true;
+    newAccount.pop3UseSSL = true;
     
     // 清空详情并启用编辑
     m_nameEdit->clear();
