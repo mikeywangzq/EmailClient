@@ -1,0 +1,10 @@
+
+# 配置示例（填写你的真实信息）：
+# 
+# SMTP_SERVER=smtp.qq.com
+# SMTP_PORT=587
+# USERNAME=592159453@qq.com
+# PASSWORD=ntxyfcdgokxybbed
+# FROM_EMAIL=592159453@qq.com
+# TO_EMAIL=592159453@qq.com
+
