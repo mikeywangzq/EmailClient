@@ -7,6 +7,7 @@
 
 #include "POP3Client.h"
 #include "core/utils/Base64.h"
+#include "core/utils/MIMEParser.h"
 #include <iostream>
 #include <sstream>
 #include <algorithm>
@@ -257,15 +258,54 @@ bool POP3Client::retrieveMail(int mailId, MailContent& mail) {
         return false;
     }
     
-    std::string content;
-    if (!sendRETR(mailId, content)) {
+    // 获取邮件原始内容
+    std::string rawContent;
+    if (!sendRETR(mailId, rawContent)) {
         return false;
     }
     
-    // 解析邮件内容
     mail.id = mailId;
-    mail.rawContent = content;
-    parseMailContent(content, mail);
+    mail.rawContent = rawContent;
+    
+    // 尝试使用MIME解析器进行高级解析
+    std::cout << "[POP3Client] 使用MIME解析器解析邮件" << std::endl;
+    MIMEParser parser;
+    ParsedMail parsedMail;
+    
+    if (parser.parse(rawContent, parsedMail)) {
+        std::cout << "[POP3Client] MIME解析成功" << std::endl;
+        
+        // 提取解析后的字段
+        mail.from = parsedMail.from;
+        mail.to = parsedMail.to;
+        mail.subject = parsedMail.subject;
+        mail.date = parsedMail.date;
+        
+        // 优先使用纯文本正文
+        if (!parsedMail.textBody.empty()) {
+            mail.content = parsedMail.textBody;
+            std::cout << "[POP3Client] 使用纯文本正文 (" 
+                      << mail.content.length() << " 字节)" << std::endl;
+        } else if (!parsedMail.htmlBody.empty()) {
+            mail.content = parsedMail.htmlBody;
+            std::cout << "[POP3Client] 使用HTML正文 (" 
+                      << mail.content.length() << " 字节)" << std::endl;
+        } else {
+            mail.content = rawContent;
+            std::cout << "[POP3Client] 未找到正文，使用原始内容" << std::endl;
+        }
+        
+        // 附件信息（可以扩展MailContent结构来存储）
+        if (!parsedMail.attachments.empty()) {
+            std::cout << "[POP3Client] 邮件包含 " 
+                      << parsedMail.attachments.size() << " 个附件" << std::endl;
+        }
+    } else {
+        // MIME解析失败，回退到简单解析
+        std::cout << "[POP3Client] MIME解析失败，使用简单解析: " 
+                  << parser.getLastError() << std::endl;
+        parseMailContent(rawContent, mail);
+    }
     
     std::cout << "[POP3Client] 邮件获取成功" << std::endl;
     return true;
