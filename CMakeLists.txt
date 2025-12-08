@@ -69,6 +69,58 @@ else()
 endif()
 
 # ============================================================================
+# 查找Qt库（GUI支持）
+# ============================================================================
+
+# 尝试查找Qt6，如果失败则查找Qt5
+find_package(Qt6 COMPONENTS Core Widgets QUIET)
+
+if(Qt6_FOUND)
+    set(QT_VERSION_MAJOR 6)
+    set(QT_FOUND TRUE)
+    message(STATUS "")
+    message(STATUS "Qt6 found:")
+    message(STATUS "  - Version:        ${Qt6_VERSION}")
+    message(STATUS "  - Core:           ${Qt6Core_DIR}")
+    message(STATUS "  - Widgets:        ${Qt6Widgets_DIR}")
+    message(STATUS "")
+else()
+    find_package(Qt5 COMPONENTS Core Widgets QUIET)
+    if(Qt5_FOUND)
+        set(QT_VERSION_MAJOR 5)
+        set(QT_FOUND TRUE)
+        message(STATUS "")
+        message(STATUS "Qt5 found:")
+        message(STATUS "  - Version:        ${Qt5_VERSION}")
+        message(STATUS "  - Core:           ${Qt5Core_DIR}")
+        message(STATUS "  - Widgets:        ${Qt5Widgets_DIR}")
+        message(STATUS "")
+    else()
+        set(QT_FOUND FALSE)
+        message(WARNING "")
+        message(WARNING "Qt not found! GUI program will not be built.")
+        message(WARNING "To build GUI, please install Qt:")
+        message(WARNING "  - macOS:   brew install qt@6  or  brew install qt@5")
+        message(WARNING "  - Ubuntu:  sudo apt-get install qt6-base-dev  or  qtbase5-dev")
+        message(WARNING "  - Windows: Download from https://www.qt.io/download")
+        message(WARNING "")
+    endif()
+endif()
+
+# 如果找到Qt，设置Qt相关选项
+if(QT_FOUND)
+    set(CMAKE_AUTOMOC ON)        # 自动处理moc
+    set(CMAKE_AUTORCC ON)        # 自动处理rcc
+    set(CMAKE_AUTOUIC ON)        # 自动处理uic
+    
+    message(STATUS "Qt${QT_VERSION_MAJOR} will be used for GUI")
+    message(STATUS "  - AUTOMOC:        ${CMAKE_AUTOMOC}")
+    message(STATUS "  - AUTORCC:        ${CMAKE_AUTORCC}")
+    message(STATUS "  - AUTOUIC:        ${CMAKE_AUTOUIC}")
+    message(STATUS "")
+endif()
+
+# ============================================================================
 # 核心库模块
 # ============================================================================
 
@@ -129,6 +181,79 @@ target_link_libraries(email_client
 set_target_properties(email_client PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin
 )
+
+# ============================================================================
+# GUI图形界面程序（Qt）
+# ============================================================================
+
+if(QT_FOUND)
+    message(STATUS "")
+    message(STATUS "Building GUI Program...")
+    message(STATUS "")
+    
+    # 邮件客户端GUI程序
+    add_executable(email_client_gui
+        src/gui/main.cpp
+        src/gui/MainWindow.cpp
+        src/gui/ComposeDialog.cpp
+        src/gui/AccountDialog.cpp
+        src/cli/ConfigManager.cpp           # 复用CLI的配置管理器
+    )
+    
+    # 设置GUI程序的包含目录
+    target_include_directories(email_client_gui PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+        ${CMAKE_SOURCE_DIR}/src/core
+        ${CMAKE_SOURCE_DIR}/src/cli
+        ${CMAKE_SOURCE_DIR}/src/gui
+        ${OPENSSL_INCLUDE_DIR}
+    )
+    
+    # 链接GUI程序的依赖
+    if(QT_VERSION_MAJOR EQUAL 6)
+        target_link_libraries(email_client_gui 
+            email_core                       # 核心功能库
+            Qt6::Core                        # Qt6 核心模块
+            Qt6::Widgets                     # Qt6 控件模块
+        )
+    else()
+        target_link_libraries(email_client_gui 
+            email_core                       # 核心功能库
+            Qt5::Core                        # Qt5 核心模块
+            Qt5::Widgets                     # Qt5 控件模块
+        )
+    endif()
+    
+    # 设置输出目录
+    set_target_properties(email_client_gui PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin
+    )
+    
+    # macOS特定设置
+    if(APPLE)
+        set_target_properties(email_client_gui PROPERTIES
+            MACOSX_BUNDLE TRUE
+            MACOSX_BUNDLE_GUI_IDENTIFIER "cn.edu.scnu.emailclient"
+            MACOSX_BUNDLE_BUNDLE_NAME "邮件客户端"
+            MACOSX_BUNDLE_BUNDLE_VERSION "1.0.0"
+            MACOSX_BUNDLE_SHORT_VERSION_STRING "1.0.0"
+        )
+    endif()
+    
+    # Windows特定设置
+    if(WIN32)
+        set_target_properties(email_client_gui PROPERTIES
+            WIN32_EXECUTABLE TRUE           # Windows GUI程序（非控制台）
+        )
+    endif()
+    
+    message(STATUS "GUI Program Configuration:")
+    message(STATUS "  - Target:           email_client_gui")
+    message(STATUS "  - Qt Version:       Qt${QT_VERSION_MAJOR}")
+    message(STATUS "  - AUTOMOC:          ${CMAKE_AUTOMOC}")
+    message(STATUS "  - Output:           ${CMAKE_SOURCE_DIR}/bin")
+    message(STATUS "")
+endif()
 
 # ============================================================================
 # 独立模块库（用于单独测试）
@@ -205,8 +330,11 @@ message(STATUS "Core Libraries:")
 message(STATUS "  - email_core:       邮件客户端核心库")
 message(STATUS "                      (Socket + SSL + Base64 + MIME + SMTP + POP3)")
 message(STATUS "")
-message(STATUS "Main Program:")
+message(STATUS "Main Programs:")
 message(STATUS "  - email_client:     邮件客户端主程序（命令行交互界面）")
+if(QT_FOUND)
+message(STATUS "  - email_client_gui: 邮件客户端GUI程序（Qt${QT_VERSION_MAJOR}图形界面）")
+endif()
 message(STATUS "")
 message(STATUS "Test Programs:")
 message(STATUS "  - test_socket:      Socket通信功能测试（明文）")
