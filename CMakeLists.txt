@@ -123,9 +123,8 @@ set(SOCKET_SOURCES
 # Socket通信测试程序（明文Socket测试）
 add_executable(test_socket 
     test/test_socket.cpp
-    ${SOCKET_SOURCES}
 )
-target_link_libraries(test_socket ${PLATFORM_LIBS})
+target_link_libraries(test_socket email_core)
 
 # Base64编解码测试程序
 add_executable(test_base64 
