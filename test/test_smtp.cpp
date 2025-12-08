@@ -35,7 +35,7 @@ using namespace EmailClient::Core::Protocol;
 // SMTP服务器配置
 const std::string SMTP_SERVER = "smtp.qq.com";  // QQ邮箱服务器
 // const std::string SMTP_SERVER = "smtp.163.com";  // 163邮箱服务器（可选）
-const int SMTP_PORT = 587;  // 标准SMTP端口（或使用25）
+const int SMTP_PORT = 587;  // 587（STARTTLS）或465（直接SSL）或25（明文）
 
 // 登录凭据（重要：使用授权码而非登录密码）
 const std::string USERNAME = "592159453@qq.com";      // 你的邮箱地址
