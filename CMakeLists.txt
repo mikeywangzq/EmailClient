@@ -102,6 +102,35 @@ target_link_libraries(email_core
 )
 
 # ============================================================================
+# CLI命令行界面程序
+# ============================================================================
+
+# 邮件客户端主程序（命令行交互界面）
+add_executable(email_client
+    src/cli/main.cpp
+    src/cli/EmailClient.cpp
+    src/cli/ConfigManager.cpp
+)
+
+# 设置CLI程序的包含目录
+target_include_directories(email_client PRIVATE
+    ${CMAKE_SOURCE_DIR}/src
+    ${CMAKE_SOURCE_DIR}/src/core
+    ${CMAKE_SOURCE_DIR}/src/cli
+    ${OPENSSL_INCLUDE_DIR}
+)
+
+# 链接CLI程序的依赖
+target_link_libraries(email_client 
+    email_core                           # 核心功能库
+)
+
+# 设置输出目录
+set_target_properties(email_client PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/bin
+)
+
+# ============================================================================
 # 独立模块库（用于单独测试）
 # ============================================================================
 
@@ -175,6 +204,9 @@ message(STATUS "")
 message(STATUS "Core Libraries:")
 message(STATUS "  - email_core:       邮件客户端核心库")
 message(STATUS "                      (Socket + SSL + Base64 + MIME + SMTP + POP3)")
+message(STATUS "")
+message(STATUS "Main Program:")
+message(STATUS "  - email_client:     邮件客户端主程序（命令行交互界面）")
 message(STATUS "")
 message(STATUS "Test Programs:")
 message(STATUS "  - test_socket:      Socket通信功能测试（明文）")
