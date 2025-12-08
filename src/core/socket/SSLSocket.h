@@ -142,6 +142,18 @@ public:
     bool upgradeToSSL();
     
     /**
+     * @brief 接管已有的socket并升级为SSL（用于STARTTLS）
+     * 
+     * @param socket_fd 已连接的socket文件描述符
+     * @param hostname 服务器主机名（用于SNI和证书验证）
+     * @return true 升级成功
+     * @return false 升级失败
+     * 
+     * 用于STARTTLS场景，在已有明文socket上建立SSL连接
+     */
+    bool attachAndUpgradeSocket(int socket_fd, const std::string& hostname);
+    
+    /**
      * @brief 关闭连接
      * 
      * 关闭SSL连接和底层Socket，释放资源

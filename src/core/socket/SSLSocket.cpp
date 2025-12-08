@@ -360,6 +360,55 @@ bool SSLSocket::upgradeToSSL() {
     return true;
 }
 
+bool SSLSocket::attachAndUpgradeSocket(int socket_fd, const std::string& hostname) {
+    std::cout << "[SSLSocket] 接管socket并升级为SSL（STARTTLS）" << std::endl;
+    std::cout << "[SSLSocket] Socket FD: " << socket_fd << ", 主机: " << hostname << std::endl;
+    
+    // 1. 保存socket句柄和主机名
+    m_socket = socket_fd;
+    m_hostname = hostname;
+    m_connected = true;
+    
+    // 2. 初始化SSL
+    if (!initializeSSL()) {
+        return false;
+    }
+    
+    // 3. 将socket绑定到SSL
+    if (SSL_set_fd(m_ssl, m_socket) != 1) {
+        setError("无法绑定socket到SSL: " + getSSLError());
+        cleanupSSL();
+        return false;
+    }
+    
+    std::cout << "[SSLSocket] Socket绑定到SSL成功" << std::endl;
+    
+    // 4. 设置SNI（Server Name Indication）
+    if (!hostname.empty()) {
+        SSL_set_tlsext_host_name(m_ssl, hostname.c_str());
+        std::cout << "[SSLSocket] 设置SNI: " << hostname << std::endl;
+    }
+    
+    // 5. 执行SSL握手
+    if (!performSSLHandshake()) {
+        cleanupSSL();
+        m_connected = false;
+        return false;
+    }
+    
+    m_sslEnabled = true;
+    std::cout << "[SSLSocket] STARTTLS升级成功！" << std::endl;
+    
+    // 6. 验证证书（如果启用）
+    if (m_verifyPeer) {
+        if (!verifyCertificate(hostname)) {
+            std::cerr << "[SSLSocket] 证书验证失败（警告）" << std::endl;
+        }
+    }
+    
+    return true;
+}
+
 /**
  * @brief 关闭连接
  */
