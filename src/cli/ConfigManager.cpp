@@ -478,7 +478,7 @@ std::string ConfigManager::obfuscatePassword(const std::string& password) const 
     return oss.str();
 }
 
-std::string ConfigManager::deobfuscatePassword(const std::string& obfuscated) {
+std::string ConfigManager::deobfuscatePassword(const std::string& obfuscated) const {
     if (obfuscated.empty()) {
         return "";
     }

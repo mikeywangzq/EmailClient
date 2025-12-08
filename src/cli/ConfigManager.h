@@ -444,7 +444,7 @@ private:
      * @note 这不是真正的加密，仅用于防止直接读取配置文件看到密码
      * @note 生产环境建议使用更安全的加密方式
      */
-    std::string obfuscatePassword(const std::string& password);
+    std::string obfuscatePassword(const std::string& password) const;
     
     /**
      * @brief 解混淆密码（简单解密）
@@ -452,7 +452,7 @@ private:
      * @param obfuscated Base64编码的混淆密码
      * @return std::string 明文密码
      */
-    std::string deobfuscatePassword(const std::string& obfuscated);
+    std::string deobfuscatePassword(const std::string& obfuscated) const;
 
     // ========================================================================
     // 文件操作辅助
