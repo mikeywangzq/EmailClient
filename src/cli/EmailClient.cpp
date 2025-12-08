@@ -1294,17 +1294,11 @@ void MailClient::displayMailContent(const EmailClient::Core::Protocol::MailConte
     std::cout << "正文:" << std::endl;
     std::cout << std::endl;
     
-    // 显示邮件内容（如果过长则截断）
-    const size_t maxDisplayLength = 2000;
-    if (mail.content.length() > maxDisplayLength) {
-        std::cout << mail.content.substr(0, maxDisplayLength) << std::endl;
-        std::cout << std::endl;
-        printWarning("... (内容过长，仅显示前 " + std::to_string(maxDisplayLength) + " 字符) ...");
-        printInfo("完整内容共 " + std::to_string(mail.content.length()) + " 字符");
-    } else {
-        std::cout << mail.content << std::endl;
-    }
+    // 显示完整邮件内容
+    std::cout << mail.content << std::endl;
     
+    std::cout << std::endl;
+    printInfo("邮件内容共 " + std::to_string(mail.content.length()) + " 字符");
     std::cout << std::endl;
     printSeparator('=', 70);
 }
