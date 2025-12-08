@@ -6,6 +6,7 @@
  */
 
 #include "POP3Client.h"
+#include "core/utils/Base64.h"
 #include <iostream>
 #include <sstream>
 #include <algorithm>
@@ -790,26 +791,103 @@ std::string POP3Client::extractHeader(const std::string& content,
 }
 
 std::string POP3Client::decodeHeader(const std::string& encoded) {
-    // 简单处理MIME编码的头部
-    // 格式：=?charset?encoding?text?=
-    // 例如：=?UTF-8?B?5rWL6K+V?=
+    // 处理RFC 2047编码的邮件头
+    // 格式：=?charset?encoding?encoded-text?=
+    // 例如：=?UTF-8?B?5Lit5paH5rWL6K+V?= (中文测试)
+    //       =?GB2312?B?base64text?=
     
-    // 这里先返回原始字符串，后续可以增强
-    // 完整的MIME解码需要处理Base64和Quoted-Printable编码
-    
-    // 检查是否是MIME编码
+    // 检查是否包含MIME编码
     if (encoded.find("=?") == std::string::npos) {
         return encoded;  // 不是编码的，直接返回
     }
     
-    // 简单处理：移除MIME编码标记
-    // 实际应该根据编码类型进行解码
-    std::string result = encoded;
+    std::cout << "[POP3Client] 解码MIME编码头部" << std::endl;
     
-    // TODO: 实现完整的MIME解码
-    // 需要识别charset（UTF-8、GB2312等）
-    // 需要识别encoding（B=Base64、Q=Quoted-Printable）
-    // 进行相应的解码
+    std::string result = encoded;
+    size_t pos = 0;
+    
+    // 查找并处理所有编码块
+    while ((pos = result.find("=?", pos)) != std::string::npos) {
+        // 查找编码块结尾
+        size_t endPos = result.find("?=", pos + 2);
+        if (endPos == std::string::npos) {
+            break;  // 没有找到结束标记
+        }
+        
+        // 提取完整的编码块：=?charset?encoding?text?=
+        std::string encodedBlock = result.substr(pos, endPos - pos + 2);
+        
+        std::cout << "[POP3Client] 发现编码块: " << encodedBlock << std::endl;
+        
+        // 解析编码块的各个部分
+        // 格式：=?charset?encoding?encoded-text?=
+        size_t q1 = encodedBlock.find('?', 2);           // 第一个?（charset后面）
+        size_t q2 = encodedBlock.find('?', q1 + 1);     // 第二个?（encoding后面）
+        size_t q3 = encodedBlock.find("?=", q2 + 1);    // 第三个?（text后面）
+        
+        if (q1 != std::string::npos && q2 != std::string::npos && q3 != std::string::npos) {
+            // 提取各部分
+            std::string charset = encodedBlock.substr(2, q1 - 2);
+            std::string encoding = encodedBlock.substr(q1 + 1, q2 - q1 - 1);
+            std::string encodedText = encodedBlock.substr(q2 + 1, q3 - q2 - 1);
+            
+            std::cout << "[POP3Client]   字符集: " << charset << std::endl;
+            std::cout << "[POP3Client]   编码方式: " << encoding << std::endl;
+            std::cout << "[POP3Client]   编码文本长度: " << encodedText.length() << std::endl;
+            
+            std::string decoded;
+            
+            // 根据编码方式解码
+            if (encoding == "B" || encoding == "b") {
+                // Base64编码
+                try {
+                    decoded = Utils::Base64::decodeString(encodedText);
+                    std::cout << "[POP3Client]   Base64解码成功" << std::endl;
+                } catch (...) {
+                    std::cerr << "[POP3Client]   Base64解码失败，保持原样" << std::endl;
+                    decoded = encodedText;
+                }
+            } 
+            else if (encoding == "Q" || encoding == "q") {
+                // Quoted-Printable编码
+                // 简化处理：替换特殊字符
+                decoded = encodedText;
+                
+                // 替换下划线为空格
+                std::replace(decoded.begin(), decoded.end(), '_', ' ');
+                
+                // 解码=XX形式的字符
+                size_t eqPos = 0;
+                while ((eqPos = decoded.find('=', eqPos)) != std::string::npos) {
+                    if (eqPos + 2 < decoded.length()) {
+                        std::string hexStr = decoded.substr(eqPos + 1, 2);
+                        try {
+                            int value = std::stoi(hexStr, nullptr, 16);
+                            decoded.replace(eqPos, 3, 1, static_cast<char>(value));
+                        } catch (...) {
+                            eqPos++;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                
+                std::cout << "[POP3Client]   Quoted-Printable解码完成" << std::endl;
+            } 
+            else {
+                // 未知编码，保持原样
+                decoded = encodedText;
+                std::cout << "[POP3Client]   未知编码方式，保持原样" << std::endl;
+            }
+            
+            // 替换原编码块为解码后的文本
+            result.replace(pos, endPos - pos + 2, decoded);
+            pos += decoded.length();
+        } else {
+            // 格式不正确，跳过
+            pos = endPos + 2;
+        }
+    }
     
     return result;
 }
