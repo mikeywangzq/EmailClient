@@ -14,28 +14,69 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_SOURCE_DIR}/lib)
 include_directories(${CMAKE_SOURCE_DIR}/include)
 include_directories(${CMAKE_SOURCE_DIR}/src)
 
-# 根据平台设置
+# ============================================================================
+# 平台特定配置
+# ============================================================================
+
+# macOS特定配置
+if(APPLE)
+    # macOS可能需要指定OpenSSL路径
+    # Homebrew OpenSSL 3.x 路径
+    if(EXISTS "/opt/homebrew/opt/openssl@3")
+        set(OPENSSL_ROOT_DIR "/opt/homebrew/opt/openssl@3")
+    elseif(EXISTS "/usr/local/opt/openssl@3")
+        set(OPENSSL_ROOT_DIR "/usr/local/opt/openssl@3")
+    elseif(EXISTS "/usr/local/opt/openssl")
+        set(OPENSSL_ROOT_DIR "/usr/local/opt/openssl")
+    endif()
+    message(STATUS "macOS detected, OpenSSL root: ${OPENSSL_ROOT_DIR}")
+endif()
+
+# Windows特定配置
 if(WIN32)
     # Windows特定设置
     add_definitions(-D_WIN32_WINNT=0x0601)
-    set(PLATFORM_LIBS ws2_32)
+    set(PLATFORM_LIBS ws2_32 crypt32)  # crypt32用于Windows证书存储
 else()
     # Linux/Mac特定设置
     set(PLATFORM_LIBS pthread)
 endif()
 
-# 子目录（暂时注释，后续逐步添加）
-# add_subdirectory(src/core)
-# add_subdirectory(src/cli)
+# ============================================================================
+# 查找OpenSSL库
+# ============================================================================
+
+find_package(OpenSSL REQUIRED)
+
+if(OPENSSL_FOUND)
+    message(STATUS "")
+    message(STATUS "OpenSSL found:")
+    message(STATUS "  - Version:        ${OPENSSL_VERSION}")
+    message(STATUS "  - Include dir:    ${OPENSSL_INCLUDE_DIR}")
+    message(STATUS "  - SSL library:    ${OPENSSL_SSL_LIBRARY}")
+    message(STATUS "  - Crypto library: ${OPENSSL_CRYPTO_LIBRARY}")
+    message(STATUS "  - Libraries:      ${OPENSSL_LIBRARIES}")
+    message(STATUS "")
+    
+    # 添加OpenSSL包含目录
+    include_directories(${OPENSSL_INCLUDE_DIR})
+else()
+    message(FATAL_ERROR "OpenSSL not found! Please install OpenSSL development package:")
+    message(FATAL_ERROR "  - macOS:   brew install openssl")
+    message(FATAL_ERROR "  - Ubuntu:  sudo apt-get install libssl-dev")
+    message(FATAL_ERROR "  - CentOS:  sudo yum install openssl-devel")
+    message(FATAL_ERROR "  - Windows: vcpkg install openssl")
+endif()
 
 # ============================================================================
 # 核心库模块
 # ============================================================================
 
-# 邮件客户端核心库（包含所有核心功能模块）
+# 邮件客户端核心库（包含所有核心功能模块 + SSL支持）
 add_library(email_core STATIC
     # Socket通信模块
     src/core/socket/SocketClient.cpp
+    src/core/socket/SSLSocket.cpp        # SSL/TLS加密Socket
     
     # 工具类
     src/core/utils/Base64.cpp
@@ -50,10 +91,15 @@ add_library(email_core STATIC
 target_include_directories(email_core PUBLIC 
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/src/core
+    ${OPENSSL_INCLUDE_DIR}               # OpenSSL头文件
 )
 
-# 链接平台相关库
-target_link_libraries(email_core ${PLATFORM_LIBS})
+# 链接核心库的依赖
+target_link_libraries(email_core 
+    ${PLATFORM_LIBS}                     # 平台相关库
+    OpenSSL::SSL                         # OpenSSL SSL库
+    OpenSSL::Crypto                      # OpenSSL Crypto库
+)
 
 # ============================================================================
 # 独立模块库（用于单独测试）
@@ -74,7 +120,7 @@ set(SOCKET_SOURCES
 # 测试程序
 # ============================================================================
 
-# Socket通信测试程序
+# Socket通信测试程序（明文Socket测试）
 add_executable(test_socket 
     test/test_socket.cpp
     ${SOCKET_SOURCES}
@@ -105,20 +151,43 @@ add_executable(test_mime
 )
 target_link_libraries(test_mime email_core)
 
+# SSL/TLS加密连接测试程序
+add_executable(test_ssl 
+    test/test_ssl.cpp
+)
+target_link_libraries(test_ssl email_core)
+
 # ============================================================================
 # 构建信息
 # ============================================================================
 
-message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
-message(STATUS "C++ Compiler: ${CMAKE_CXX_COMPILER}")
-message(STATUS "Platform libraries: ${PLATFORM_LIBS}")
 message(STATUS "")
-message(STATUS "Core library:")
-message(STATUS "  - email_core: 邮件客户端核心库（Socket + Base64 + MIME + SMTP + POP3）")
+message(STATUS "======================================================================")
+message(STATUS "  EmailClient 邮件客户端项目配置")
+message(STATUS "======================================================================")
 message(STATUS "")
-message(STATUS "Test programs:")
-message(STATUS "  - test_socket: Socket通信功能测试")
-message(STATUS "  - test_base64: Base64编解码测试")
-message(STATUS "  - test_smtp:   SMTP邮件发送测试")
-message(STATUS "  - test_pop3:   POP3邮件接收测试")
-message(STATUS "  - test_mime:   MIME邮件解析测试")
+message(STATUS "Build Configuration:")
+message(STATUS "  - Build type:       ${CMAKE_BUILD_TYPE}")
+message(STATUS "  - C++ Compiler:     ${CMAKE_CXX_COMPILER}")
+message(STATUS "  - C++ Standard:     C++${CMAKE_CXX_STANDARD}")
+message(STATUS "  - Platform:         ${CMAKE_SYSTEM_NAME}")
+message(STATUS "  - Platform libs:    ${PLATFORM_LIBS}")
+message(STATUS "")
+message(STATUS "Core Libraries:")
+message(STATUS "  - email_core:       邮件客户端核心库")
+message(STATUS "                      (Socket + SSL + Base64 + MIME + SMTP + POP3)")
+message(STATUS "")
+message(STATUS "Test Programs:")
+message(STATUS "  - test_socket:      Socket通信功能测试（明文）")
+message(STATUS "  - test_base64:      Base64编解码测试")
+message(STATUS "  - test_smtp:        SMTP邮件发送测试（支持SSL/STARTTLS）")
+message(STATUS "  - test_pop3:        POP3邮件接收测试（支持SSL）")
+message(STATUS "  - test_mime:        MIME邮件解析测试")
+message(STATUS "  - test_ssl:         SSL/TLS加密连接测试")
+message(STATUS "")
+message(STATUS "Output Directories:")
+message(STATUS "  - Executables:      ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}")
+message(STATUS "  - Libraries:        ${CMAKE_ARCHIVE_OUTPUT_DIRECTORY}")
+message(STATUS "")
+message(STATUS "======================================================================")
+message(STATUS "")
