@@ -40,8 +40,11 @@ add_library(email_core STATIC
     # Base64编解码工具
     src/core/utils/Base64.cpp
     
-    # SMTP协议客户端
+    # SMTP协议客户端（邮件发送）
     src/core/protocol/SMTPClient.cpp
+    
+    # POP3协议客户端（邮件接收）
+    src/core/protocol/POP3Client.cpp
 )
 
 # 设置核心库的包含目录
@@ -91,6 +94,12 @@ add_executable(test_smtp
 )
 target_link_libraries(test_smtp email_core)
 
+# POP3客户端测试程序
+add_executable(test_pop3 
+    test/test_pop3.cpp
+)
+target_link_libraries(test_pop3 email_core)
+
 # ============================================================================
 # 构建信息
 # ============================================================================
@@ -100,9 +109,10 @@ message(STATUS "C++ Compiler: ${CMAKE_CXX_COMPILER}")
 message(STATUS "Platform libraries: ${PLATFORM_LIBS}")
 message(STATUS "")
 message(STATUS "Core library:")
-message(STATUS "  - email_core: 邮件客户端核心库（Socket + Base64 + SMTP）")
+message(STATUS "  - email_core: 邮件客户端核心库（Socket + Base64 + SMTP + POP3）")
 message(STATUS "")
 message(STATUS "Test programs:")
 message(STATUS "  - test_socket: Socket通信功能测试")
 message(STATUS "  - test_base64: Base64编解码测试")
 message(STATUS "  - test_smtp:   SMTP邮件发送测试")
+message(STATUS "  - test_pop3:   POP3邮件接收测试")
